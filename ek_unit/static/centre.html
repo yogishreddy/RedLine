@@ -1,12 +1,211 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RedLine: blood centre</title><link rel="icon" href="data:,"><style>/*STYLE*/
-main{max-width:640px;margin:0 auto;padding:20px 16px;display:grid;gap:14px}button{min-height:44px}#code{font-size:26px;letter-spacing:8px;text-align:center;max-width:190px}</style></head><body><main><div><h1>Blood centre desk</h1><p class="mute">Demo page. Mark only what has happened here.</p></div>
-<form class="card" id="f"><h2>Donor has arrived</h2><div class="row"><input id="code" inputmode="numeric" maxlength="4" pattern="\d{4}" required aria-label="Four digit code" placeholder="0000"><button class="main">Mark arrived</button></div><p id="msg" class="error" role="status"></p></form><div id="list" style="display:grid;gap:14px"></div></main>
-<script>
-const key=location.pathname.split('/').pop(),$=id=>document.getElementById(id),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const T=t=>new Date(t*1000).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',weekday:'short',hour:'numeric',minute:'2-digit'}),L={accepted:'Passed the check',turned_away:'Turned away',donated:'Donation complete',unit_ready:'Tests passed, unit ready',unit_failed:'Unit cannot be used',issued:'Unit issued',no_show:'Did not come'},N={booked:'Expected',confirmed:'Expected, says they are coming',arrived:'Arrived',accepted:'Donating',donated:'Testing',unit_ready:'Ready to issue'};let last='';
-async function send(u,b){const r=await fetch(`/api/centre/${key}/${u}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});const j=await r.json();$('msg').textContent=r.ok?'Saved.':j.detail;$('msg').style.color=r.ok?'var(--main)':'';draw();return r.ok}
-async function draw(){const r=await fetch('/api/centre/'+key).catch(()=>null);if(!r||!r.ok)return;const d=await r.json();const h=d.holds.map(x=>`<section class="card"><h2>${esc(x.held)} unit of ${esc(x.blood_group)} ${esc(x.component)} on hold</h2><p class="mute">${esc(x.centre)}, case ${esc(x.code)}, until ${T(x.hold_until)}</p><button class="main" style="margin-top:10px" data-c="${x.case_id}" data-p="${x.centre_id}">Unit issued</button> <button class="warn" data-r="1" data-c="${x.case_id}" data-p="${x.centre_id}">Cannot hold any more</button></section>`).join('')+d.donors.map(b=>`<section class="card"><div class="row between"><h2>${esc(b.donor)}</h2><span class="tag ok">${N[b.state]}</span></div><p class="mute">${T(b.start)}, ${esc(b.centre)}, ${esc(b.blood_group)} ${esc(b.component)}</p><div class="row" style="margin-top:10px">${b.next.map((s,i)=>`<button data-b="${b.id}" data-s="${s}" class="${['turned_away','unit_failed','no_show'].includes(s)?'warn':'main'}">${L[s]}</button>`).join('')}</div></section>`).join('');const v=h||'<p class="mute">No donors or holds right now.</p>';if(v!==last){last=v;$('list').innerHTML=v}}
-$('f').onsubmit=async e=>{e.preventDefault();if(await send('donor',{status:'arrived',code:$('code').value}))$('code').value=''};
-$('list').onclick=e=>{const b=e.target.closest('button');if(!b)return;b.disabled=true;b.dataset.b?send('donor',{status:b.dataset.s,booking_id:+b.dataset.b}):send('hold',{case_id:+b.dataset.c,centre_id:+b.dataset.p,release:!!b.dataset.r})};
-(async function go(){await draw();setTimeout(go,1500)})();
-</script></body></html>
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>RedLine · Centre desk</title>
+    <link rel="icon" href="data:," />
+    <style>
+      /*STYLE*/
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="desk row between">
+        <strong class="logo"
+          ><svg width="34" height="38" viewBox="0 0 36 40">
+            <path fill="#e11d48" d="M18 1C15 7 3 18 3 25a15 15 0 0 0 30 0C33 18 21 7 18 1" />
+            <path
+              stroke="white"
+              stroke-width="2.6"
+              fill="none"
+              stroke-linejoin="round"
+              d="M4 25h8l4-9 4 15 4-9 2 3h7"
+            /></svg
+          >RedLine <em>AI</em></strong
+        ><span class="tag info">Centre portal</span>
+      </div>
+    </header>
+    <main class="desk">
+      <h1>Blood centre desk</h1>
+      <p id="status">Connecting…</p>
+      <form id="f" class="card">
+        <div class="ic info">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 2l8 4v6q0 6-8 10-8-4-8-10V6zM8 12l3 3 5-6" />
+          </svg>
+        </div>
+        <h1>Verify donor arrival</h1>
+        <p>Ask the donor for their four-digit code.</p>
+        <div class="row digits"></div>
+        <button class="main">Verify arrival</button>
+      </form>
+      <p id="msg" role="status"></p>
+      <h2>Appointments & reservations</h2>
+      <div id="list"></div>
+    </main>
+    <script>
+      const key = location.pathname.split("/").pop(),
+        $ = (id) => document.getElementById(id),
+        esc = (v) =>
+          String(v ?? "").replace(
+            /[&<>"']/g,
+            (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+          );
+      const T = (t) =>
+          new Date(t * 1000).toLocaleString("en-IN", {
+            timeZone: "Asia/Kolkata",
+            weekday: "short",
+            hour: "numeric",
+            minute: "2-digit",
+          }),
+        L = {
+          accepted: "Passed the check",
+          turned_away: "Turned away",
+          donated: "Donation complete",
+          unit_ready: "Tests passed, unit ready",
+          unit_failed: "Unit cannot be used",
+          issued: "Unit issued",
+          no_show: "Did not come",
+        },
+        N = {
+          booked: "Expected",
+          confirmed: "Expected, says they are coming",
+          arrived: "Arrived",
+          accepted: "Donating",
+          donated: "Testing",
+          unit_ready: "Ready to issue",
+        };
+      let last = "";
+
+      let busy = false,
+        ver = 0;
+      const inputs = Array.from({ length: 4 }, (_, i) => {
+        const x = document.createElement("input");
+        x.inputMode = "numeric";
+        x.required = true;
+        x.maxLength = 1;
+        x.pattern = "[0-9]";
+        x.setAttribute("aria-label", "Digit " + (i + 1));
+        x.setAttribute("aria-describedby", "msg");
+        function edited() {
+          if (x.hasAttribute("aria-invalid")) {
+            inputs.forEach((a) => a.removeAttribute("aria-invalid"));
+            $("msg").textContent = "";
+            $("msg").className = "";
+          }
+        }
+        x.oninput = () => {
+          edited();
+          x.value = x.value.replace(/\D/g, "");
+          if (x.value) inputs[i + 1]?.focus();
+        };
+        x.onfocus = () => x.select();
+        x.onkeydown = (e) => {
+          if (e.key === "Backspace" && !x.value) inputs[i - 1]?.focus();
+        };
+        x.onpaste = (e) => {
+          edited();
+          e.preventDefault();
+          const v = e.clipboardData.getData("text").replace(/\D/g, "");
+          inputs.forEach((a, j) => (a.value = v[j] || ""));
+          inputs[Math.min(v.length, 3)].focus();
+        };
+        document.querySelector(".digits").append(x);
+        return x;
+      });
+      async function draw() {
+        const n = ++ver;
+        try {
+          const r = await fetch("/api/centre/" + key, { signal: AbortSignal.timeout(5000) });
+          if (!r.ok) throw Error();
+          const d = await r.json();
+          if (n !== ver) return;
+          $("status").textContent =
+            (location.hash === "#sim" ? "Simulation context · " : "") +
+            "Confirm only events observed at your centre.";
+          const h =
+            d.holds
+              .map(
+                (x) =>
+                  `<section class="card"><h2>${x.held} × ${esc(x.blood_group)} ${esc(x.component)} reserved</h2><p>${esc(x.centre)} · ${esc(x.code)} · until ${T(x.hold_until)}</p><button class="main" data-c="${x.case_id}" data-p="${x.centre_id}">Unit issued</button> <button data-r="1" data-c="${x.case_id}" data-p="${x.centre_id}">Release hold</button></section>`,
+              )
+              .join("") +
+            d.donors
+              .map(
+                (b) =>
+                  `<section class="card"><div class="row between"><h2>${esc(b.donor)}</h2><span class="tag ok">${N[b.state]}</span></div><p>${esc(b.centre)} · ${esc(b.blood_group)} ${esc(b.component)}<br>${T(b.start)} IST</p><div class="row">${b.next.map((s) => `<button data-b="${b.id}" data-s="${s}" class="${["turned_away", "unit_failed", "no_show"].includes(s) ? "warn" : "main"}">${L[s]}</button>`).join("")}</div></section>`,
+              )
+              .join("");
+          if (last !== h || !h) {
+            last = h;
+            $("list").innerHTML = h || "<p>No pending appointments or holds.</p>";
+          }
+        } catch {
+          $("status").textContent = "Connection lost · Retrying…";
+        }
+      }
+      async function send(path, data) {
+        if (busy) return;
+        busy = true;
+        ver++;
+        const msg = $("msg");
+        const controls = document.querySelectorAll("input,button");
+        controls.forEach((el) => (el.disabled = true));
+        msg.className = "info banner";
+        msg.textContent = data.code ? "Checking arrival code…" : "Saving update…";
+        inputs.forEach((el) => el.removeAttribute("aria-invalid"));
+        try {
+          const r = await fetch("/api/centre/" + key + "/" + path, {
+            method: "POST",
+            signal: AbortSignal.timeout(15000),
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(data),
+          });
+          const j = await r.json();
+          if (!r.ok) {
+            if (data.code && r.status === 400) inputs.forEach((a) => a.setAttribute("aria-invalid", "true"));
+            throw Error(j.detail);
+          }
+          msg.className = "ok banner";
+          msg.textContent = j.say?.includes("Already")
+            ? j.say
+            : data.code
+              ? "Donor arrival verified"
+              : data.status
+                ? L[data.status]
+                : data.release
+                  ? "Hold released"
+                  : "Unit issued";
+          if (data.code) inputs.forEach((x) => (x.value = ""));
+        } catch (e) {
+          msg.className = "bad banner";
+          msg.textContent =
+            e.name === "TimeoutError"
+              ? "Update unconfirmed. Check the appointment before retrying."
+              : e.message;
+        }
+        await draw();
+        controls.forEach((el) => (el.disabled = false));
+        if (inputs[0].hasAttribute("aria-invalid")) inputs[0].focus();
+        busy = false;
+      }
+      $("f").onsubmit = (e) => {
+        e.preventDefault();
+        send("donor", { code: inputs.map((x) => x.value).join(""), status: "arrived" });
+      };
+      $("list").onclick = (e) => {
+        const b = e.target.closest("button");
+        if (!b || busy || !confirm("Confirm “" + b.textContent + "” for this record?")) return;
+        const x = b.dataset;
+        x.b
+          ? send("donor", { booking_id: +x.b, status: x.s })
+          : send("hold", { case_id: +x.c, centre_id: +x.p, release: !!x.r });
+      };
+      (async function poll() {
+        if (!busy) await draw();
+        setTimeout(poll, 1500);
+      })();
+    </script>
+  </body>
+</html>
