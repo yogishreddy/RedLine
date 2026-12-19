@@ -9,7 +9,7 @@
       /*STYLE*/
     </style>
   </head>
-  <body>
+  <body class="dashboard">
     <header>
       <div class="row between wrap">
         <strong class="logo"
@@ -25,13 +25,24 @@
           >RedLine <em>AI</em></strong
         >
         <nav id="navigation" class="row">
-          <button class="selected" aria-current="page" data-view="Overview">Overview</button
-          ><button data-view="Requests">Requests</button><button data-view="Donors">Donors</button
-          ><button data-view="Blood centres">Blood centres</button
-          ><button data-view="Call history">Call history</button><button id="staff">Hospital portal ↗</button>
+          <small>Workspace</small>
+          <button class="selected" aria-current="page" data-view="Overview">Overview</button>
+          <button data-view="Active requests">Active requests</button
+          ><button data-view="Request history">Request history</button>
+          <small class="detailNav">Selected request</small><button data-view="Donors">Donors</button>
+          <button data-view="Blood centres">Blood centres</button>
+          <button data-view="Call history">Call history</button>
+          <small>Coordination</small>
+          <button data-view="Request details">Request details</button>
+
+          <button id="staff">Hospital portal ↗</button>
         </nav>
+        <button class="ops" id="find" aria-label="Search requests and people">
+          Search <kbd>Ctrl K</kbd>
+        </button>
         <div class="row">
           <button id="menu" aria-controls="navigation" aria-expanded="false">Menu</button
+          ><button id="theme" title="Switch theme"></button
           ><button hidden id="switchView">Operator view</button><span id="net">Connecting…</span
           ><span id="clock"></span
           ><button
@@ -57,14 +68,47 @@
     <main class="wrap" id="operator">
       <div class="row between title">
         <div class="row">
-          <h1>Coordination overview</h1>
+          <button id="backList" class="link ops" hidden></button>
+          <h1 id="pageTitle">Overview</h1>
           <span id="mode" class="tag wait">Connecting</span><span id="ai"></span>
         </div>
         <div class="row ops">
-          <button id="demo">Demo controls</button><button id="new" class="main">＋ New request</button>
+          <button class="main" id="openDemo">Open recovery demo ↗</button
+          ><button id="demo">Demo controls</button><button id="new" class="main">＋ New request</button>
         </div>
       </div>
       <div id="controls" hidden class="card"></div>
+      <section id="queue">
+        <div id="totals"></div>
+        <section class="card queueCard">
+          <div class="row between queueTools">
+            <h2>Blood requests <span id="count"></span></h2>
+            <div class="row">
+              <input
+                id="filterText"
+                type="search"
+                placeholder="Search ID, hospital or blood group"
+                aria-label="Filter requests"
+              />
+              <select id="scope" aria-label="Filter by status">
+                <option value="all">All statuses</option>
+                <option value="attention">Needs attention</option>
+                <option value="booked">Donor booked</option>
+                <option value="fulfilled">Fulfilled</option>
+              </select>
+              <select id="ordering" aria-label="Sort requests">
+                <option value="deadline">Deadline first</option>
+                <option value="latest">Newest first</option>
+              </select>
+            </div>
+          </div>
+          <div class="requestHead">
+            <span>Request ID</span><span>Blood</span><span>Hospital</span><span>Units</span
+            ><span>Time remaining</span><span>Status</span>
+          </div>
+          <div id="requestRows"><p>Loading requests…</p></div>
+        </section>
+      </section>
       <div id="empty" class="card">Loading requests…</div>
       <div id="board" hidden>
         <section class="card summary">
@@ -84,7 +128,6 @@
           <section class="card panel">
             <div class="row between">
               <h2 id="teamTitle"></h2>
-              <button class="link ops" data-view="Map">Area map ↗</button>
             </div>
             <div id="team"></div>
             <div id="reserve"></div>
@@ -99,6 +142,20 @@
         </div>
       </div>
     </main>
+    <dialog id="finder">
+      <div class="row between">
+        <h2>Search</h2>
+        <button onclick="this.closest('dialog').close()">Close</button>
+      </div>
+      <input
+        type="search"
+        id="query"
+        placeholder="Request ID, donor or centre"
+        aria-label="Search requests and people"
+        autofocus
+      />
+      <div id="matches"></div>
+    </dialog>
     <dialog id="sheet" class="wide">
       <div class="row between">
         <h1 id="heading"></h1>
@@ -210,9 +267,7 @@
       const tag = (s, x) =>
           `<span class="tag ${Object.keys(TONE).find((k) => TONE[k].includes(s)) || ""}">${x ? esc(x) : cap(s)}</span>`,
         src = (l) =>
-          l === "phone"
-            ? '<span class="tag info">Demo person, real phone</span>'
-            : '<span class="tag">Simulated</span>';
+          l === "phone" ? '<span class="tag info">Phone</span>' : '<span class="tag">Simulated</span>';
       const NAMES = { SDP: "single donor platelets", RDP: "random donor platelets" };
       let S = null,
         cur = null;
@@ -284,7 +339,7 @@
             ["Donor", "Status", "Why"],
             d.donors.map((x) => [
               `${esc(x.name)}<br><small>${esc(x.area)}</small>`,
-              tag(x.state, x.state === "standby" ? "Backup" : x.state === "skipped" ? "Not called" : ""),
+              tag(x.state, x.state === "standby" ? "Standby" : x.state === "skipped" ? "Not called" : ""),
               `${esc(x.note || x.why)}${x.note ? `<br><small>${esc(x.why)}</small>` : ""}`,
             ]),
             "Donors are only called if no centre can hold a unit.",
@@ -371,9 +426,8 @@
             mode: $("nmode").value,
             auto_centre: $("nauto").checked,
           });
-          cur = r.id;
           $("dnew").close();
-          draw();
+          navigate(r.id);
         } catch (e) {
           $("nerr").textContent = e.message;
         } finally {
@@ -434,7 +488,7 @@
         "Screening rejection",
         "Invalid code",
         "Successful issuance",
-        "Standby expires",
+        "Donor no-show",
       ];
       // The guided view uses the same isolated simulation as the operator view.
       function guided(on) {
@@ -455,8 +509,8 @@
         const p = phase,
           stock = scenario === 1 && p >= 2,
           replaced = lostAt && p >= 7;
-        const expired = base + 2700 <= time() || scenario === 7;
-        const name = replaced ? (scenario === 3 ? "Sana" : "Kabir") : "Meera";
+
+        const name = d.bookings.at(-1)?.donor || example.primary;
         const step = stock ? 5 : [0, 1, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5][p];
         const done = p === 12;
         const labels = [
@@ -471,11 +525,11 @@
           "Intake agent",
           "Blood centre agent",
           "Donor agent",
-          p === 6 ? "Donor agent" : "Follow-up agent",
+          p === 5 || p === 6 ? "Donor agent" : "Follow-up agent",
           "Centre staff",
           "Centre staff",
         ];
-        const seconds = Math.max(0, Math.round(marks[7] - lostAt));
+        const seconds = replaced ? Math.round(d.bookings.at(-1).created - d.bookings[0].updated) : null;
         const active = d.calls.find(live);
         const rows = [
           [
@@ -483,35 +537,37 @@
             "The intake agent checks the blood group, hospital and deadline with the family.",
           ],
           [
-            "Searching for O+ platelets",
+            `Searching for ${example.group} platelets`,
             "The stock list has no matching units. The blood centre agent will call nearby centres.",
           ],
           [
             "A donation slot is open",
-            "Indiranagar Centre has no O+ platelets in stock. The donor agent can now book an appointment.",
+            `Indiranagar Centre has no ${example.group} platelets in stock. The donor agent can now book an appointment.`,
           ],
           [
-            "Meera accepted the slot",
-            "The donor agent is looking for a second donor who can step in if Meera cancels.",
+            `Checking with ${example.primary}`,
+            `The donor agent is asking ${example.primary} to take the available appointment.`,
           ],
           [
-            "Checking in with Meera",
-            expired
-              ? "Kabir’s standby window has expired. The follow-up agent is checking whether Meera can arrive on time."
-              : "Meera booked the donation slot. The follow-up agent is checking her travel plans. Kabir is ready as backup.",
+            `Checking in with ${example.primary}`,
+            `The follow-up agent is asking ${example.primary} to confirm the appointment. ${example.backup} is on standby.`,
           ],
           [
-            scenario === 4 ? "A new donor is needed" : "Meera cancelled",
-            scenario === 4
-              ? "The centre requested a replacement. The follow-up agent is calling Kabir to offer him the slot."
-              : "Meera’s code is now inactive. The follow-up agent is calling Kabir to take her place.",
+            scenario === 7
+              ? "Centre reported a no-show"
+              : scenario === 4
+                ? "A new donor is needed"
+                : `${example.primary} cancelled`,
+            [4, 7].includes(scenario)
+              ? `The centre needs a replacement. The donor agent is calling ${example.backup} to offer the slot.`
+              : `${example.primary}’s slot is open again. The donor agent is calling ${example.backup} to offer the slot.`,
           ],
           [
-            "Kabir can’t take the slot",
-            "The donor agent is calling Sana, the next available donor. The appointment is still open.",
+            `${example.backup} can’t take the slot`,
+            `The donor agent is calling ${example.reserve}, the next available donor. The appointment is still open.`,
           ],
           [
-            replaced ? name + " took the slot" : "Meera is on the way",
+            replaced ? name + " took the slot" : `${example.primary} confirmed the appointment`,
             replaced
               ? "Replacement confirmed in " +
                 seconds +
@@ -519,7 +575,7 @@
                 ". Centre staff will verify " +
                 name +
                 "’s arrival with a new code."
-              : "Centre staff will check the four-digit code when Meera arrives.",
+              : `Centre staff will check the four-digit code when ${example.primary} arrives.`,
           ],
           [
             "Arrival verified",
@@ -533,18 +589,18 @@
           ["The unit is ready", "Testing passed. The request stays open until the centre confirms issuance."],
           [
             "Request fulfilled",
-            "Indiranagar Centre confirmed that it issued the requested unit of O+ platelets.",
+            `Indiranagar Centre confirmed that it issued the requested unit of ${example.group} platelets.`,
           ],
         ];
         if (stock && !done)
           rows[p] = [
             "A unit is reserved",
-            "Indiranagar Centre has O+ platelets available. The centre can issue the unit directly without calling donors.",
+            `Indiranagar Centre has ${example.group} platelets available. The centre can issue the unit directly without calling donors.`,
           ];
         const [headline, description] = rows[p];
         put(
           "caseBrief",
-          `<div class="blood">O+</div><div><h1>1 unit of platelets</h1><span>City Hospital, Bengaluru · SDP · ${esc(d.case.code)}</span></div><div class="until"><span>${done ? "Issued" : "Time remaining"}</span>${done ? "<b>1 of 1</b>" : clock(d.case.needed_by)}</div>`,
+          `<div class="blood">${esc(d.case.blood_group)}</div><div><h1>${d.case.units} unit of platelets</h1><span>${esc(d.case.hospital)} · ${esc(d.case.component)} · ${esc(d.case.code)}</span></div><div class="until"><span>${done ? "Issued" : "Time remaining"}</span>${done ? `<b>${d.case.units} of ${d.case.units}</b>` : clock(d.case.needed_by)}</div>`,
         );
         put(
           "route",
@@ -567,7 +623,7 @@
             ? "Centre staff"
             : notes[step];
         const sound = active
-          ? `<div class="audio"><div class="row between"><span>${icon(4)} Simulated call · ${esc(active.person_name)}</span>${clock(active.created, "elapsed")}</div><div class="wave" aria-hidden="true">${bars}</div></div>`
+          ? `<div class="audio"><div class="row between"><span>${icon(4)} Simulated call · ${esc(active.person_name)}</span>Created ${H(active.created)}</div><div class="wave" aria-hidden="true">${bars}</div></div>`
           : "";
         function donor(n, title, info, tone) {
           return `<div class="donorLine ${tone}"><i>${n[0]}</i><div><small>${title}</small><strong>${n}</strong><span>${info}</span></div></div>`;
@@ -580,78 +636,94 @@
             lost
               ? scenario === 4
                 ? "Released"
-                : "Cancelled"
+                : scenario === 7
+                  ? "No-show"
+                  : "Cancelled"
               : p >= 8
                 ? "Arrival verified"
-                : "ETA " + (replaced ? 25 : 20) + " min",
+                : "Appointment · " + T(d.bookings.at(-1)?.start),
             lost ? "out" : "primary",
           ) +
           (replaced
-            ? donor("Meera", "Previous donor", scenario === 4 ? "Released" : "Cancelled", "out")
+            ? donor(
+                example.primary,
+                "Previous donor",
+                scenario === 7 ? "No-show" : scenario === 4 ? "Released" : "Cancelled",
+                "out",
+              )
             : p === 6
-              ? donor("Sana", "Next candidate", "Calling now", "backup")
+              ? donor(example.reserve, "Next candidate", "Calling now", "backup")
               : donor(
-                  "Kabir",
+                  example.backup,
                   "Standby donor",
-                  expired ? "Expired" : p === 5 ? "Calling now" : "Available for " + clock(base + 2700),
-                  expired ? "out" : "backup",
+                  p === 5 ? "Calling now" : "Willing to donate",
+                  "backup",
                 ));
         const extra =
           !stock && p >= 4 && p <= 8
             ? `<div class="pair">${pair}</div>`
-            : `<div class="fact">${icon(done ? 6 : p === 0 ? 0 : 1)} <div><small>${done ? "Issued by" : p === 0 ? "Request" : p === 1 ? "Stock search" : "Blood centre"}</small><strong>${p === 0 ? "O+ · Single donor platelets" : p === 1 ? "No matching units listed" : "Indiranagar Centre"}</strong></div></div>`;
+            : `<div class="fact">${icon(done ? 6 : p === 0 ? 0 : 1)} <div><small>${done ? "Issued by" : p === 0 ? "Request" : p === 1 ? "Stock search" : "Blood centre"}</small><strong>${p === 0 ? `${example.group} · Single donor platelets` : p === 1 ? "No matching units listed" : "Indiranagar Centre"}</strong></div></div>`;
         put(
           "narrative",
           `<div class="eyebrow">${icon(active ? 4 : done ? 6 : step > 3 ? 1 : step)} ${identity} <span>·</span> ${done ? "Complete" : "Step " + (step + 1) + " of 6"}</div><div role="status"><h2>${headline}</h2><p>${description}</p></div>${sound}${extra}`,
         );
       }
 
-      function simulation() {
+      function demoCase(x) {
+        const p = x.phase;
+        return {
+          id: x.id,
+          code: "RL-" + (1041 + x.id),
+          mode: "sim",
+          blood_group: x.group,
+          component: "SDP",
+          units: 1,
+          hospital: x.hospital,
+          needed_by: x.base + x.window,
+
+          state:
+            x.scenario === 1 && p === 2
+              ? "unit_ready"
+              : [
+                  "new",
+                  "checking_stock",
+                  "calling_centres",
+                  "finding_donors",
+                  "booked",
+                  "finding_donors",
+                  "finding_donors",
+                  "booked",
+                  "arrived",
+                  "arrived",
+                  "testing",
+                  "unit_ready",
+                  "closed",
+                ][p],
+          outcome: p === 12 ? "fulfilled" : "",
+        };
+      }
+      function simulation(example) {
         const now = Date.now() / 1000,
           p = phase,
           stock = scenario === 1 && p >= 2,
           loss = !!lostAt,
           decline = scenario === 3 && p >= 6,
           swap = loss && p >= 7,
-          active = p === 4 || p === 5 || (decline && p === 6);
-        const c = {
-          id: 1,
-          code: "RL-1042",
-          mode: "sim",
-          blood_group: "O+",
-          component: "SDP",
-          units: 1,
-          hospital: "City Hospital, Bengaluru",
-          needed_by: base + 6354,
-          state: [
-            "new",
-            "checking_stock",
-            "calling_centres",
-            "finding_donors",
-            "booked",
-            "finding_donors",
-            "finding_donors",
-            "booked",
-            "arrived",
-            "arrived",
-            "testing",
-            "unit_ready",
-            "closed",
-          ][p],
-          outcome: p === 12 ? "fulfilled" : "",
-        };
-        const name = swap ? (decline ? "Sana" : "Kabir") : "Meera",
+          noShow = scenario === 7;
+        const c = demoCase(example);
+        const name = swap ? (decline ? example.reserve : example.backup) : example.primary,
           state = ["confirmed", "arrived", "accepted", "donated", "unit_ready", "issued"][Math.max(0, p - 7)];
         const b = {
           id: 1,
-          donor: "Meera",
+          donor: example.primary,
           donor_id: 1,
-          start: base + 1800,
-          created: base - 60,
-          code: "3167",
-          state: loss ? (scenario === 4 ? "turned_away" : "cancelled") : state,
+          slot_id: 1,
+          start: noShow ? base - 60 : base + 1800,
+          created: noShow ? base - 120 : base - 60,
+          code: String(3166 + example.id),
+          state: loss ? (scenario === 7 ? "no_show" : scenario === 4 ? "turned_away" : "cancelled") : state,
           updated: lostAt || base,
-          eta_minutes: 20,
+
           centre: "Indiranagar Centre",
         };
         const bookings =
@@ -665,17 +737,18 @@
                         ...b,
                         id: 2,
                         donor: name,
+                        slot_id: 2,
                         donor_id: decline ? 3 : 2,
                         start: base + 2400,
                         created: marks[7],
-                        code: "4829",
+                        updated: marks[p] || marks[7],
+                        code: String(4828 + example.id),
                         state,
-                        eta_minutes: 25,
                       },
                     ]
                   : []),
               ];
-        const people = ["Meera", "Kabir", "Sana", "Dev"].map((name, i) => ({
+        const people = [example.primary, example.backup, example.reserve, "Dev"].map((name, i) => ({
           name,
           id: i + 1,
           km: [2.3, 3.1, 4.2, 6][i],
@@ -683,16 +756,26 @@
         const donors =
           stock || p < 3
             ? []
-            : people.map((x, i) => ({
-                ...x,
-                donor_id: i + 1,
-                rank: i + 1,
-                state:
-                  bookings.find((y) => y.donor_id === i + 1)?.state ||
-                  (i === 1 && p >= 4 ? (decline ? "declined" : "standby") : "queued"),
-                standby_until: base + (scenario === 7 ? -1 : 2700),
-                standby_consent: true,
-              }));
+            : people.map((person, i) => {
+                const booking = bookings.find((b) => b.donor_id === person.id);
+                let state = "queued";
+                if (booking)
+                  state =
+                    {
+                      cancelled: "dropped",
+                      turned_away: "turned_away",
+                      no_show: "no_show",
+                      donated: "donated",
+                      unit_ready: "donated",
+                      issued: "donated",
+                    }[booking.state] || "booked";
+                else if (i === 1 && decline) state = "declined";
+                else if (p === 12) state = "released";
+                else if ((i === 0 && p === 3) || (i === 1 && p === 5) || (i === 2 && p === 6))
+                  state = "calling";
+                else if (i === 1 && p >= 4) state = "standby";
+                return { ...person, donor_id: person.id, rank: i + 1, state };
+              });
         const events = [],
           calls = [];
         function event(text, actor, ts, call_id) {
@@ -718,7 +801,7 @@
           "intake",
           "Family",
           "Confirm platelet request",
-          "Family confirmed 1 unit of O+ platelets",
+          `Family confirmed 1 unit of ${example.group} platelets`,
           base - 225,
         );
         if (p >= 1)
@@ -732,52 +815,65 @@
             base - 135,
           );
         if (!stock && p >= 3)
-          call("donor", "Meera", "Book a donor", "Meera accepted the appointment", base - 60);
+          call(
+            "donor",
+            example.primary,
+            "Book a donor",
+            p === 3 ? "" : `${example.primary} accepted the appointment`,
+            base - 60,
+            p === 3 ? "active" : "completed",
+          );
         if (!stock && p >= 4) {
-          call("donor", "Kabir", "Secure backup", "Kabir agreed to stand by", base - 32);
+          call("donor", example.backup, "Secure backup", `${example.backup} agreed to stand by`, base - 32);
           call(
             "followup_donor",
-            "Meera",
-            "Confirm travel to the centre",
-            p === 4 ? "" : loss && scenario !== 4 ? "Meera cancelled her appointment" : "Travel confirmed",
+            example.primary,
+            "Confirm the appointment",
+            p === 4
+              ? ""
+              : loss && ![4, 7].includes(scenario)
+                ? `${example.primary} cancelled her appointment`
+                : "Appointment confirmed",
             p === 4 ? marks[4] || base : lostAt || marks[7],
             p === 4 ? "active" : "completed",
             p === 4
               ? ""
-              : loss && scenario !== 4
+              : loss && ![4, 7].includes(scenario)
                 ? "assistant: Can you still make your appointment?\nuser: My bike broke down. I cannot get there in time."
                 : "",
           );
           if (loss) {
             event(
-              scenario === 4
-                ? "Centre requested replacement"
-                : "Primary cancelled · Previous code invalidated",
+              scenario === 7
+                ? "Centre reported a no-show"
+                : scenario === 4
+                  ? "Centre requested replacement"
+                  : "Appointment cancelled · Slot released",
               "Coordination",
               lostAt,
             );
             call(
-              "followup_donor",
-              "Kabir",
+              "donor",
+              example.backup,
               "Ask standby donor to take the slot",
               p === 5
                 ? ""
                 : decline
-                  ? "Kabir declined · Calling next candidate"
-                  : "Kabir accepted the replacement slot",
+                  ? `${example.backup} declined · Calling next candidate`
+                  : `${example.backup} accepted the replacement slot`,
               marks[6] || marks[7] || lostAt,
               p === 5 ? "active" : "completed",
             );
             if (decline)
               call(
                 "donor",
-                "Sana",
+                example.reserve,
                 "Confirm next available donor",
-                swap ? "Sana accepted the slot" : "",
+                swap ? `${example.reserve} accepted the slot` : "",
                 marks[7] || marks[6],
                 swap ? "completed" : "active",
               );
-            if (swap) event(name + " confirmed as primary donor", "Follow-up", marks[7]);
+            if (swap) event(name + " booked as primary donor", "Donor agent", marks[7]);
           }
         }
         for (let i = 8; i <= p; i++)
@@ -815,7 +911,13 @@
                   },
                 ]
               : [],
-          slots: [],
+          slots:
+            stock || p < 2
+              ? []
+              : [
+                  { id: 1, centre: b.centre, start: b.start },
+                  { id: 2, centre: b.centre, start: base + 2400 },
+                ],
           jobs: [],
         };
       }
@@ -843,6 +945,7 @@
         if (phase === 12) return;
         if (scenario === 1 && phase === 2) return move(12);
         if (phase === 4) return move([2, 3].includes(scenario) ? 5 : 7);
+        if (phase === 7 && scenario === 7 && !lostAt) return move(5);
         if (phase === 5 && scenario !== 3) return move(7);
         if (phase === 8 && scenario === 4 && !lostAt) return move(5);
         if (phase === 7 && scenario === 5 && !project) {
@@ -893,12 +996,13 @@
           "Fulfilled",
         ][phase];
         if (scenario === 1 && phase === 2) action = "Issue unit";
+        if (scenario === 7 && phase === 7 && !lostAt) action = "Report no-show";
         if (scenario === 3 && phase === 5) action = "Standby declines";
-        if (![2, 3].includes(scenario) && phase === 4) action = "Confirm travel";
+        if (![2, 3].includes(scenario) && phase === 4) action = "Confirm appointment";
         if (scenario === 4 && phase === 8 && !lostAt) action = "Reject donor";
         put(
           "controls",
-          `<div class="row"><select aria-label="Scenario" onchange="scenario=+this.value;reset()">${scenarios.map((n, i) => `<option value="${i}" ${scenario === i ? "selected" : ""}>${n}</option>`).join("")}</select><button onclick="if(phase===12)reset(); if(timer)pause();else timer=setInterval(next,4000);controls()">${timer ? "Pause" : phase === 12 ? "Replay" : phase ? "Play" : "Start demo"}</button><button onclick="pause();next()">Next event</button><button onclick="reset()">Reset</button><button class="${phase === 4 && [2, 3].includes(scenario) ? "warn" : "main"}" ${phase === 12 ? "disabled" : ""} onclick="pause();if(phase===7)verify(scenario===5?'0000':'');else next()">${action}</button>${phase === 8 && scenario !== 4 && !lostAt ? '<button onclick="pause();scenario=4;move(5)">Reject donor</button>' : ""}</div>`,
+          `<div class="row"><select aria-label="Scenario" onchange="scenario=+this.value;reset()">${scenarios.map((n, i) => `<option value="${i}" ${scenario === i ? "selected" : ""}>${n}</option>`).join("")}</select><button onclick="if(phase===12)reset(); if(timer)pause();else timer=setInterval(next,4000);controls()">${timer ? "Pause" : phase === 12 ? "Replay" : phase ? "Play" : "Start demo"}</button><button onclick="pause();next()">Next event</button><button onclick="reset()">Reset</button><button class="${phase === 4 && [2, 3].includes(scenario) ? "warn" : "main"}" ${phase === 12 ? "disabled" : ""} onclick="pause();if(phase===7&&!(scenario===7&&!lostAt))verify(scenario===5?'0000':'');else next()">${action}</button>${phase === 8 && scenario !== 4 && !lostAt ? '<button onclick="pause();scenario=4;move(5)">Reject donor</button>' : ""}</div>`,
         );
       }
 
@@ -915,7 +1019,75 @@
         "M12 3a9 9 0 100 18 9 9 0 000-18M12 7v5l3 2",
       ];
       const icon = (i) =>
-        `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[i]}"/></svg>`;
+        `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[i]}"/></svg>`;
+      paths.push(
+        "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+        "M5 3h14v18H5zM8 8h8M8 12h8M8 16h5",
+        "M12 2C9 7 5 11 5 15a7 7 0 0 0 14 0C19 11 15 7 12 2Z",
+        "M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16m6-14v16",
+        "M12 2l8 4v6q0 6-8 10-8-4-8-10V6zM12 8v8m-4-4h8",
+        "M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM15 15l6 6",
+        "M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1",
+        "M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z",
+      );
+      $("navigation")
+        .querySelectorAll("button")
+        .forEach((b, i) => b.insertAdjacentHTML("afterbegin", icon([10, 11, 9, 2, 1, 3, 12, 14][i])));
+      $("find").insertAdjacentHTML("afterbegin", icon(15));
+      function theme(light) {
+        document.body.classList.toggle("light", light);
+        $("theme").innerHTML = icon(light ? 17 : 16);
+        $("theme").title = light ? "Use dark theme" : "Use light theme";
+        $("theme").setAttribute("aria-label", $("theme").title);
+      }
+      theme(false);
+      $("theme").onclick = () => theme(!document.body.classList.contains("light"));
+      function search() {
+        const q = $("query").value.trim().toLowerCase();
+        const list = [
+          ...(S?.cases || []).map((c) => [c.code + " · " + (c.hospital || "Intake"), "Requests", c.id]),
+          ...(queuePage ? [] : S?.people || []).map((p) => [
+            p.name,
+            p.kind === "centre" ? "Blood centres" : "Donors",
+          ]),
+          ...(queuePage ? [] : S?.centres || []).map((c) => [c.name, "Blood centres"]),
+        ];
+        const seen = new Set();
+        $("matches").innerHTML =
+          list
+            .filter(([t, v]) => {
+              if (seen.has(t) || !(t + " " + v).toLowerCase().includes(q)) return false;
+              seen.add(t);
+              return true;
+            })
+            .slice(0, 15)
+            .map(
+              ([t, v, id]) =>
+                `<button class="case" ${id ? 'data-case="' + Number(id) + '"' : 'data-view="' + v + '"'}>${esc(t)} <small>${v}</small></button>`,
+            )
+            .join("") || "<p>No matches</p>";
+      }
+      $("find").onclick = () => {
+        if (project || document.querySelector("dialog[open]")) return;
+        $("query").value = "";
+        search();
+        $("finder").showModal();
+      };
+      $("query").oninput = search;
+      $("matches").onclick = (e) => {
+        if (e.target.closest("button")) $("finder").close();
+      };
+      document.addEventListener("keydown", (e) => {
+        if (
+          (e.ctrlKey || e.metaKey) &&
+          e.key.toLowerCase() === "k" &&
+          !project &&
+          !document.body.classList.contains("guided")
+        ) {
+          e.preventDefault();
+          $("find").click();
+        }
+      });
       let project = false,
         busy = false,
         version = 0,
@@ -933,17 +1105,14 @@
         [Math.floor(n / 3600), Math.floor(n / 60) % 60, Math.floor(n) % 60]
           .map((i) => String(i).padStart(2, "0"))
           .join(":");
-      const clock = (t, type = "left") => (t ? `<b data-${type}="${stamp(t)}"></b>` : "—");
+      const clock = (t) => (t ? `<b data-left="${stamp(t)}"></b>` : "—");
       function tick() {
         $("clock").textContent = H(time()) + " IST";
         document
           .querySelectorAll("[data-left]")
           .forEach(
-            (x) => (x.textContent = x.dataset.left <= time() ? "Expired" : duration(x.dataset.left - time())),
+            (x) => (x.textContent = x.dataset.left <= time() ? "Due" : duration(x.dataset.left - time())),
           );
-        document
-          .querySelectorAll("[data-elapsed]")
-          .forEach((x) => (x.textContent = duration(Math.max(0, time() - x.dataset.elapsed))));
       }
       function put(id, h) {
         const x = $(id);
@@ -999,7 +1168,6 @@
         else if (view === "Demo controls")
           h = `<p>Real calls ${S.calls_on ? "enabled" : "disabled"} · ${esc(S.pace)} pace · Bolna tunnel ${S.connected ? "configured" : "off"}</p><button onclick="location.search='?demo'" class="main">Open isolated simulation</button> <button id="configure">People and phones</button>`;
         else if (!c) h = "Start a request to see this view.";
-        else if (view === "Map") h = area();
         else {
           const { stock, centres, donors, books, jobs, calls } = panels(d);
           h =
@@ -1026,30 +1194,224 @@
         $("body").innerHTML =
           `<p>Simulation · Indiranagar Centre</p><h2>${cap(S.case.outcome || S.case.state)}</h2>${action ? `<button class="main" onclick="next();demoDesk()">${action}</button>` : "<p>No staff action pending.</p>"}`;
       }
-      function area() {
-        if (!local)
-          return (
-            "<p>Location coordinates unavailable. Listed distances are approximate.</p>" +
-            S.people.map((x) => `<p>${esc(x.name)} · ${esc(x.area)} · ${esc(x.km)} km</p>`).join("")
-          );
-        const pts = [
-          ["Hospital", 48, 45, "bad"],
-          ["Centre", 70, 25, "info"],
-          ...S.donors.map((x, i) => [
-            x.name + " · " + x.km + " km · " + x.state,
-            [20, 78, 25, 60][i],
-            [25, 68, 75, 82][i],
-            x.state === "standby"
-              ? "wait"
-              : TONE.ok.includes(x.state)
-                ? "ok"
-                : TONE.bad.includes(x.state)
-                  ? ""
-                  : "info",
-          ]),
-        ];
-        return `<p>Fictional locations · Schematic only · Select a marker</p><div class="map">${pts.map(([s, x, y, t], i) => `<button class="${t}" style="left:${x}%;top:${y}%" data-point="${esc(s)}">${icon(i < 2 ? 1 : 2)}${esc(s.split(" ")[0])}</button>`).join("")}</div><p id="point">Green primary · Amber standby · Grey inactive</p>`;
+      // Independent offline cases share a script, with their own times and progress.
+      const examples = [
+        ["City Hospital, Bengaluru", "O+", 4, 2, 2855, "Meera", "Kabir", "Sana"],
+        ["Lakeview Medical Centre", "AB−", 5, 2, 1140, "Anika", "Ishan", "Ria"],
+        ["Orchid Hospital", "B+", 3, 0, 5115, "Nisha", "Amir", "Dipa"],
+        ["Northside Hospital", "A+", 2, 1, 6890, "Asha", "Vikram", "Ritu"],
+        ["Green Park Medical Centre", "O−", 7, 5, 9140, "Tara", "Arjun", "Leela"],
+        ["Riverside Hospital", "AB+", 1, 0, 12325, "Priya", "Samir", "Jaya"],
+        ["Hillcrest Hospital", "B−", 10, 6, 15200, "Simran", "Devraj", "Uma"],
+        ["West End Medical Centre", "A−", 12, 6, 19000, "Maya", "Ravi", "Zoya"],
+      ].map(([hospital, group, phase, scenario, window, primary, backup, reserve], i) => ({
+        id: i + 1,
+        hospital,
+        group,
+        window,
+        primary,
+        backup,
+        reserve,
+        phase,
+        scenario,
+        base,
+        marks: Object.fromEntries(Array.from({ length: phase + 1 }, (_, j) => [j, base - (phase - j) * 15])),
+        lostAt: phase === 5 ? base : 0,
+      }));
+      let example = examples[0];
+      function saveExample() {
+        Object.assign(example, { phase, scenario, base, marks, lostAt });
       }
+      function loadExample(id) {
+        saveExample();
+        example = examples.find((x) => x.id === id) || examples[0];
+        ({ phase, scenario, base, marks, lostAt } = example);
+      }
+      function demoData() {
+        saveExample();
+        recoveryCases.clear();
+        for (const x of examples) if (x.lostAt && x.phase < 7) recoveryCases.add(x.id);
+        const selected = simulation(example);
+        selected.cases = examples.map((x) => (x === example ? selected.case : demoCase(x)));
+        return selected;
+      }
+      const recoveryCases = new Set();
+      const queuePages = ["Overview", "Active requests", "Request history"];
+      let pendingDesk = null;
+      let queuePage = "Overview",
+        previousList = "Overview";
+      const openCase = (c) => c.state !== "closed";
+      const bookedCase = (c) => c.state === "booked";
+      const needsAttention = (c) => openCase(c) && !!(c.attention || c.blocked);
+      function stateLabel(c) {
+        if (!openCase(c)) return cap(c.outcome || "Closed");
+        if (c.blocked || c.attention) return "Needs attention";
+        if (recoveryCases.has(c.id)) return "Replacement pending";
+
+        return (
+          {
+            new: "Patient intake",
+            checking_stock: "Checking stock",
+            calling_centres: "Calling centres",
+            finding_donors: "Matching donors",
+            booked: "Donor booked",
+            arrived: "At centre",
+            testing: "Testing",
+            unit_ready: "Ready to issue",
+          }[c.state] || cap(c.state)
+        );
+      }
+      function queue() {
+        const cases = S.cases,
+          active = cases.filter(openCase);
+        const metrics = [
+          ["Active requests", active.length, 11, "Open cases"],
+          ["Needs attention", active.filter(needsAttention).length, 9, "Flagged requests"],
+          ["Donor booked", active.filter(bookedCase).length, 2, "Active requests"],
+          ["Fulfilled", cases.filter((c) => c.outcome === "fulfilled").length, 6, "Issuance confirmed"],
+        ];
+        put(
+          "totals",
+          metrics
+            .map(
+              ([label, n, i, hint]) =>
+                `<div><h3>${icon(i)}${label}</h3><div><strong>${n}</strong><small>${hint}</small></div></div>`,
+            )
+            .join(""),
+        );
+        const q = $("filterText").value.toLowerCase().trim();
+        const filtered = cases.filter(
+          (c) =>
+            (queuePage === "Overview" || openCase(c) === (queuePage === "Active requests")) &&
+            [c.code, c.blood_group, c.hospital, c.component, stateLabel(c)]
+              .join(" ")
+              .toLowerCase()
+              .includes(q) &&
+            ($("scope").value === "all" ||
+              ($("scope").value === "attention"
+                ? needsAttention(c)
+                : $("scope").value === "booked"
+                  ? bookedCase(c)
+                  : c.outcome === "fulfilled")),
+        );
+        filtered.sort(
+          (a, b) =>
+            Number(openCase(b)) - Number(openCase(a)) ||
+            (openCase(a) && $("ordering").value === "deadline"
+              ? (stamp(a.needed_by) || Infinity) - (stamp(b.needed_by) || Infinity)
+              : b.id - a.id),
+        );
+        $("count").textContent = filtered.length;
+        const focus = document.activeElement.closest("#requestRows [data-case]")?.dataset.case;
+        const rows = filtered
+          .map((c) => {
+            const urgent = c.needed_by && stamp(c.needed_by) <= time(),
+              closed = !openCase(c),
+              attention = recoveryCases.has(c.id) || c.blocked || c.attention;
+            const tone = attention
+              ? "bad"
+              : bookedCase(c) || c.outcome === "fulfilled"
+                ? "ok"
+                : closed
+                  ? ""
+                  : "info";
+            return `<button class="requestRow ${attention ? "attention" : ""}" data-case="${Number(c.id)}">
+ <span class="requestCode">${esc(c.code)}<small>${c.mode === "sim" ? "Simulation" : "Phone"}</small></span>
+ <span class="groupMark">${esc(c.blood_group || "—")}</span>
+ <span class="hospitalName">${esc(c.hospital || "Intake in progress")}<small>${esc(c.component || "Platelets")}</small></span>
+ <span class="units">${c.units ? esc(c.units) : "—"}</span>
+ <span class="remaining ${urgent ? "soon" : ""}">${closed ? "—" : c.needed_by ? icon(9) + clock(c.needed_by) : "Pending"}</span>
+ <span class="stateLabel"><span class="tag ${tone}">${stateLabel(c)}</span></span><span class="chev" aria-hidden="true">›</span></button>`;
+          })
+          .join("");
+        put(
+          "requestRows",
+          rows ||
+            `<div class="noResults"><h2>${cases.length ? "No matching requests" : "No requests yet"}</h2><p>${cases.length ? "Try another filter or search term." : "Create a request or open the isolated demo."}</p>${cases.length ? '<button id="clearFilters">Clear filters</button>' : "<button onclick=\"location.search='?demo'\">Explore demo</button>"}</div>`,
+        );
+        if (focus && document.activeElement === document.body)
+          $("requestRows")
+            .querySelector('[data-case="' + focus + '"]')
+            ?.focus({ preventScroll: true });
+        tick();
+      }
+      function filtersOff() {
+        $("filterText").value = "";
+        $("scope").value = "all";
+      }
+      $("filterText").oninput =
+        $("scope").onchange =
+        $("ordering").onchange =
+          () => {
+            if (S) queue();
+          };
+      $("requestRows").onclick = (e) => {
+        if (e.target.id === "clearFilters") {
+          filtersOff();
+          queue();
+        }
+      };
+      function navigate(page) {
+        const hash =
+          typeof page === "number"
+            ? "request/" + page
+            : ["overview", "active", "history"][queuePages.indexOf(page)];
+        if (location.hash === "#" + hash) route();
+        else location.hash = hash;
+      }
+      function route() {
+        const id = Number(location.hash.match(/^#request\/(\d+)$/)?.[1]) || null;
+        if (local) {
+          pause();
+          if (id && !examples.some((x) => x.id === id)) {
+            location.replace("#overview");
+            return;
+          }
+          loadExample(id);
+          if (!id || id !== pendingDesk) pendingDesk = null;
+        }
+        if (!$("guided").hidden) guided(false);
+        if (project) present(false);
+        document.querySelectorAll("dialog[open]").forEach((d) => d.close());
+        const page =
+          location.hash === "#active"
+            ? queuePages[1]
+            : location.hash === "#history"
+              ? queuePages[2]
+              : queuePages[0];
+        if (!id && previousList !== page) filtersOff();
+        if (!id) previousList = page;
+        $("scope").hidden = page === "Request history";
+        $("scope").querySelector('[value="fulfilled"]').disabled = page === "Active requests";
+        $("ordering").hidden = page === "Request history";
+        $("staff").disabled = true;
+        queuePage = id ? null : page;
+        cur = id;
+        document.body.classList.toggle("listing", !id);
+        $("queue").hidden = !!id;
+        $("board").hidden = true;
+        $("empty").hidden = !id;
+        if (id) put("empty", "Loading request…");
+        $("pageTitle").textContent = id ? "Request details" : page;
+        $("backList").textContent = "← " + previousList;
+        $("backList").hidden = !id;
+        $("switchView").hidden = !local || !id;
+        $("navigation")
+          .querySelectorAll("button")
+          .forEach((b) => {
+            const selected = b.dataset.view === (id ? "Request details" : page);
+            b.classList.toggle("selected", selected);
+            if (selected) b.setAttribute("aria-current", "page");
+            else b.removeAttribute("aria-current");
+          });
+        menu(false);
+        window.scrollTo(0, 0);
+        draw();
+      }
+      $("backList").onclick = () => navigate(previousList);
+      $("openDemo").onclick = () => navigate(1);
+      window.addEventListener("hashchange", route);
+
       function render() {
         const d = S,
           c = d.case;
@@ -1064,11 +1426,51 @@
               : "Calls disabled";
         $("net").textContent = local ? "Offline demo" : "System online";
         $("net").className = "online";
+        if (queuePage) {
+          $("staff").onclick = local
+            ? () => {
+                show("Hospital portal");
+                const waiting = d.cases.filter(
+                  (c) => [4, 7, 8, 9, 10, 11].includes(examples[c.id - 1].phase) || c.state === "unit_ready",
+                );
+                $("body").innerHTML =
+                  "<p>Simulation · Select a request to open its staff actions.</p>" +
+                  (waiting
+                    .map(
+                      (c) =>
+                        '<button class="case" data-desk="' +
+                        c.id +
+                        '">' +
+                        esc(c.code) +
+                        " · " +
+                        esc(c.hospital) +
+                        "</button>",
+                    )
+                    .join("") || "<p>No staff actions pending.</p>");
+              }
+            : () =>
+                window.open(
+                  "/centre/" + d.centre_key + (d.cases.every((c) => c.mode === "sim") ? "#sim" : ""),
+                  "_blank",
+                  "noopener",
+                );
+          $("mode").textContent = local ? "Simulation" : d.calls_on ? "Calls enabled" : "Calls disabled";
+          $("empty").hidden = true;
+          $("board").hidden = true;
+          queue();
+          refresh();
+          return;
+        }
+        $("pageTitle").textContent = c ? c.code : "Request details";
         $("empty").hidden = !!c;
         $("board").hidden = !c;
         if (local) {
           controls();
           story(d);
+          $("staff").onclick = () => {
+            if (phase === 7 || phase === 4) verify();
+            else demoDesk();
+          };
         } else
           $("staff").onclick = () =>
             window.open(
@@ -1097,17 +1499,12 @@
         const valid = d.bookings.filter((b) => TONE.ok.includes(b.state)),
           replacement = lost && valid.find((b) => b.created >= lost.updated);
         const primary = valid.find((b) => b.state !== "issued") || (closed ? valid[0] : null),
-          backup = d.donors.find(
-            (x) =>
-              x.state === "standby" &&
-              x.standby_consent !== false &&
-              (!x.standby_until || stamp(x.standby_until) > time()),
-          );
+          backup = d.donors.find((x) => x.state === "standby");
         const recovering = lost && !replacement && !closed && !held,
           skip = !d.bookings.length && (held || issued);
         put(
           "ai",
-          `<span class="${active.length ? "purple" : ""}">Bolna · ${active.length ? active.length + " active" : "Idle"}</span>`,
+          `<span class="${active.length ? "purple" : ""}">${c.mode === "sim" ? "Simulated calls" : "Calls"} · ${active.length ? active.length + " active" : "Idle"}</span>`,
         );
         put(
           "summary",
@@ -1115,8 +1512,8 @@
             ["Requested", c.units ?? "—"],
             ["Reserved", held],
             ["Issued", issued],
-            ["Centres", new Set(d.calls.filter((x) => x.role === "centre").map((x) => x.person_name)).size],
-            ["AI calls", d.calls.length],
+            ["Replies", d.centres.length],
+            ["Calls", d.calls.filter((k) => !["queued", "cancelled"].includes(k.status)).length],
           ]
             .map(([s, n]) => `<div class="stat"><small>${s}</small><strong>${n}</strong></div>`)
             .join(
@@ -1137,7 +1534,7 @@
                 testing: 7,
                 unit_ready: 8,
               }[c.state] ?? (primary ? 4 : 0));
-        if (primary?.state === "confirmed" && !closed) at = 5;
+        if (primary?.state === "confirmed" && c.state === "booked") at = 5;
         if (recovering) at = 3;
         put(
           "steps",
@@ -1174,20 +1571,37 @@
             .join(""),
         );
         let notice = "";
-        if (lost && !done) {
+        if (lost && !closed) {
           const secs = replacement ? Math.round(replacement.created - lost.updated) : null;
-          notice = `<div class="${replacement ? "ok" : "bad"} banner">${icon(replacement ? 6 : 5)} ${replacement ? (project ? "Replacement booked" : esc(replacement.donor) + " booked as replacement") + (Number.isFinite(secs) ? " in " + secs + "s" : "") : `${project ? "Primary" : esc(lost.donor)} · ${cap(lost.state)} · Previous code inactive${recovering ? (backup ? (local && phase === 5 ? " · Contacting " + esc(backup.name) : " · Standby available") : " · Checking alternatives") : ""}`}</div>`;
+          const outreach = active.find((k) => k.role === "donor");
+          const progress = outreach
+            ? " · " +
+              cap(outreach.status) +
+              " donor call" +
+              (project ? "" : " · " + esc(outreach.person_name))
+            : backup
+              ? " · Standby recorded"
+              : "";
+          const label = replacement
+            ? (project ? "Replacement booked" : esc(replacement.donor) + " booked as replacement") +
+              (Number.isFinite(secs) && secs >= 0 ? " in " + secs + "s" : "")
+            : `${project ? "Booking" : esc(lost.donor)} · ${cap(lost.state)}${recovering ? progress : ""}`;
+          notice = `<div class="${replacement ? "ok" : "bad"} banner">${icon(replacement ? 6 : 5)} ${label}</div>`;
         }
         if (done) notice = '<div class="ok banner">Centre confirmed issuance · Request fulfilled</div>';
         if (c.attention)
           notice += `<div class="wait banner">${project ? "Coordinator needed" : esc(c.attention)} <button data-act="resume" class="ops">Handle & resume</button></div>`;
         put("alert", notice);
         names.forEach((n, i) => {
-          const calls = d.calls.filter((k) => role(k) === i),
+          const calls = d.calls.filter((k) => role(k) === i && !["queued", "cancelled"].includes(k.status)),
             k = calls.find(live) || calls[0],
             on = k && live(k),
-            job = i === 3 && d.jobs.find((j) => j.state === "pending");
-          const status = on ? "Active" : job ? "Scheduled" : k ? cap(k.status) : "Idle",
+            job = d.jobs.find(
+              (j) =>
+                j.state === "pending" &&
+                ((i === 3 && j.kind === "followup") || (i === 1 && j.kind === "status")),
+            );
+          const status = on ? cap(k.status) : job ? "Scheduled" : k ? cap(k.status) : "Idle",
             out = k
               ? project
                 ? cap(k.status)
@@ -1195,19 +1609,31 @@
               : "Waiting for task";
           put(
             "agent" + i,
-            `<article class="card ${on ? "speaking" : ""}"><div class="row"><i class="ic c${i}">${icon(i)}</i><div><small>0${i + 1} · ${calls.length} call${calls.length === 1 ? "" : "s"}</small><h3>${n} agent</h3></div><span class="tag ${on ? "pulse info" : job ? "wait" : k?.status === "completed" ? "ok" : ""}">${status}</span></div><div class="truncate" title="${out}">${on ? (project ? "Coordinating by voice" : cap(k.purpose)) : job ? "Next check " + clock(job.due) : out}</div></article>`,
+            `<article class="card ${on ? "speaking" : ""}"><div class="row agentLabel">${icon(i)} <h3>${n} agent</h3><small>0${i + 1}</small></div><div class="agentBody"><div class="row between"><strong>${calls.length} <small>call${calls.length === 1 ? "" : "s"}</small></strong><span class="tag ${on ? "pulse info" : job ? "wait" : k?.status === "completed" ? "ok" : ""}">${status}</span></div><div class="truncate" title="${out}">${on ? (project ? "Coordinating by voice" : cap(k.purpose)) : job ? "Next check " + clock(job.due) : out}</div></div></article>`,
           );
         });
         renderCall(call, d);
         function person(b, second) {
-          const x = d.people.find((p) => p.id === b?.donor_id),
-            name = project ? (second ? "Backup donor" : "Booked donor") : esc(b?.name || b?.donor),
-            expired =
-              second && d.donors.some((x) => x.state === "standby" && stamp(x.standby_until) <= time());
-          return `<div class="person ${second ? "second" : ""}"><div class="row between"><b>${icon(second ? 8 : 2)} ${second ? "Standby" : "Primary"} donor</b>${b ? tag(b.state, second && b.state === "standby" ? "Available" : "") : expired ? tag("expired") : ""}</div>${b ? `<h2>${name} <small>${esc(c.blood_group)} ${!project && x?.km != null ? " · " + esc(x.km) + " km" : ""}</small></h2><div>${second ? `${b.standby_consent ? "Consented" : "Willing"} · ${b.standby_until ? "Expires in " + clock(b.standby_until) : "Expiry unavailable"}` : `Slot ${T(b.start)} · ETA ${b.eta_minutes != null ? esc(b.eta_minutes) + " min" : "pending"}`}</div>` : `<p>${skip ? "Centre stock available" : closed ? "Request closed" : expired ? "Availability ended" : recovering ? "Replacement pending" : "Awaiting confirmation"}</p>`}</div>`;
+          const x = d.people.find((person) => person.id === b?.donor_id);
+          const name = project ? (second ? "Backup donor" : "Booked donor") : esc(b?.name || b?.donor);
+          const details = second
+            ? project
+              ? ""
+              : esc(b?.note || "")
+            : [b?.start ? "Appointment · " + T(b.start) : "", esc(b?.centre)].filter(Boolean).join(" · ");
+          const empty = closed
+            ? "Request closed"
+            : skip
+              ? "Covered by centre stock"
+              : second
+                ? "No standby recorded"
+                : recovering
+                  ? "Replacement pending"
+                  : "No booking yet";
+          return `<div class="person ${second ? "second" : ""}"><div class="row between"><b>${icon(second ? 8 : 2)} ${second ? "Standby" : "Primary"} donor</b>${b ? tag(b.state) : ""}</div>${b ? `<h2>${name} <small>${esc(x?.blood_group || c.blood_group)} ${!project && x?.km != null ? " · " + esc(x.km) + " km" : ""}</small></h2>${details ? "<div>" + details + "</div>" : ""}` : `<p>${empty}</p>`}</div>`;
         }
         put("team", person(primary, false) + person(backup, true));
-        const reserves = d.donors.filter((x) => ["queued", "calling"].includes(x.state));
+        const reserves = d.donors.filter((x) => x.state === "queued");
         put(
           "reserve",
           `<button class="link ops" data-view="Donors">${reserves.length} queued · View donor list ↗</button>`,
@@ -1225,11 +1651,13 @@
             `<i style="height:${10 + Math.abs(Math.sin(i * 0.43) * Math.cos(i * 0.113)) * 88}%;animation-delay:-${i * 0.083}s"></i>`,
         ).join("");
         const who = project ? "" : esc(k.person_name) + " · ";
-        let h = `<div class="signal ${on ? "on" : ""}"><div class="row between"><b>${names[role(k)]} agent</b><span>${k.line === "sim" ? "Simulated" : "Phone"} · ${cap(k.status)}</span></div><div class="wave" aria-label="Decorative activity indicator">${bars}</div><div class="row between"><strong>${who}${cap(k.role.replace("followup_", ""))}</strong>${k.ended ? duration(k.ended - k.created) : clock(k.created, "elapsed")}</div></div><small>Objective</small><h3>${project ? ["Confirm request", "Check availability", "Coordinate donation", "Confirm next steps"][role(k)] : cap(k.purpose)}</h3>`;
+        let h = `<div class="signal ${on ? "on" : ""}"><div class="row between"><b>${names[role(k)]} agent</b><span>${k.line === "sim" ? "Simulated" : "Phone"} · ${cap(k.status)}</span></div><div class="wave" aria-label="Decorative activity indicator">${bars}</div><div class="row between"><strong>${who}${cap(k.role.replace("followup_", ""))}</strong>${k.created ? (k.ended ? "Ended " + H(k.ended) : "Created " + H(k.created)) : ""}</div></div><small>Objective</small><h3>${project ? ["Confirm request", "Check availability", "Coordinate donation", "Confirm next steps"][role(k)] : cap(k.purpose)}</h3>`;
         if (tools.length)
           h += `<p class="purple">${icon(5)} ${tools.length} tool events · ${project ? "Processing" : esc(tools[0].text)}</p>`;
-        if (local && k.status === "active")
-          h += `<p class="result">${icon(5)} ${phase === 4 ? (scenario === 7 ? "Standby window expired" : "Kabir agreed to cover the appointment if needed") : phase === 5 ? "Checking Kabir’s availability for the open slot" : "Standby declined · Contacting the next donor"}</p>`;
+        if (!project && on) {
+          const prior = d.calls.find((item) => item.id < k.id && item.outcome && item.ended);
+          if (prior) h += `<p class="result">${icon(5)} Last outcome · ${esc(prior.outcome)}</p>`;
+        }
         if (!project && k.outcome) h += '<p class="result">' + esc(k.outcome) + "</p>";
         if (!project && k.transcript)
           h += `<details data-k="trans${k.id}"><summary>Conversation transcript</summary>${bubble(k.transcript)}</details>`;
@@ -1273,13 +1701,40 @@
       async function draw() {
         const v = ++version;
         try {
-          const data = local ? simulation() : await api("/api/state" + (cur ? "?case=" + cur : ""));
+          const data = local ? demoData() : await api("/api/state" + (cur ? "?case=" + cur : ""));
           if (v !== version) return;
+          if (cur && !data.case) {
+            location.replace("#overview");
+            return;
+          }
+          if (!local) {
+            // The list endpoint only includes booking records for the selected case.
+            recoveryCases.clear();
+            if (data.case) {
+              const lastLoss = data.bookings
+                .filter((b) => TONE.bad.includes(b.state))
+                .sort((a, b) => b.updated - a.updated)[0];
+              if (
+                lastLoss &&
+                !data.bookings.some((b) => b.created >= lastLoss.updated && TONE.ok.includes(b.state))
+              )
+                recoveryCases.add(data.case.id);
+            }
+            for (const row of data.cases) {
+              if (!["finding_donors", "calling_centres", "checking_stock"].includes(row.state))
+                recoveryCases.delete(row.id);
+            }
+          }
           if (S?.case?.id !== data.case?.id) $("log").replaceChildren();
           S = data;
           offset = data.now - Date.now() / 1000;
           offline = false;
+          $("staff").disabled = false;
           render();
+          if (local && cur && pendingDesk === cur) {
+            pendingDesk = null;
+            $("staff").click();
+          }
         } catch (e) {
           if (v !== version) return;
           console.warn(e);
@@ -1304,7 +1759,7 @@
       });
       document.addEventListener("keydown", (e) => {
         if (e.key === "Escape" && project) present(false);
-        if (local && project && e.key === "ArrowRight" && !e.repeat) {
+        if (local && !queuePage && project && e.key === "ArrowRight" && !e.repeat) {
           pause();
           next();
         }
@@ -1327,17 +1782,17 @@
       $("demo").onclick = () => show("Demo controls");
       document.addEventListener("click", async (e) => {
         const b = e.target.closest("button")?.dataset;
-        if (!b || busy || project) return;
-        if (b.view === "Overview") {
-          window.scrollTo(0, 0);
+        if (!b || busy || (project && !b.case)) return;
+        if (b.desk) {
+          pendingDesk = Number(b.desk);
+          navigate(pendingDesk);
           return;
         }
+        if (queuePages.includes(b.view)) return navigate(b.view);
         if (b.view) return show(b.view);
-        if (b.point) return ($("point").textContent = b.point);
+
         if (b.case) {
-          cur = +b.case;
-          $("sheet").close();
-          return draw();
+          return navigate(+b.case);
         }
         if (b.act || b.job) {
           if (local || offline) return;
@@ -1370,10 +1825,6 @@
         $("controls").hidden = false;
         $("new").textContent = "Restart demo";
         $("new").onclick = () => reset(4);
-        $("staff").onclick = () => {
-          if (phase === 7 || phase === 4) verify();
-          else demoDesk();
-        };
       }
       if (local) {
         $("switchView").hidden = false;
@@ -1381,9 +1832,10 @@
         document
           .querySelector(".logo")
           .insertAdjacentHTML("afterend", '<span class="simLabel">Simulation</span>');
-        guided(true);
+        guided(false);
       }
-      present(false);
+      $("present").innerHTML = icon(7);
+      route();
       setInterval(tick, 1000);
       (async function poll() {
         await draw();
