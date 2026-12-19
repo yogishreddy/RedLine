@@ -32,7 +32,8 @@
         </nav>
         <div class="row">
           <button id="menu" aria-controls="navigation" aria-expanded="false">Menu</button
-          ><span id="net">Connecting…</span><span id="clock"></span
+          ><button hidden id="switchView">Operator view</button><span id="net">Connecting…</span
+          ><span id="clock"></span
           ><button
             id="present"
             aria-pressed="false"
@@ -42,7 +43,18 @@
         </div>
       </div>
     </header>
-    <main class="wrap">
+    <main id="guided" hidden>
+      <div id="caseBrief"></div>
+      <div class="storyboard">
+        <section class="process">
+          <h2>Request progress</h2>
+          <ol id="route"></ol>
+        </section>
+        <section id="narrative"></section>
+        <div id="playback" class="ops"></div>
+      </div>
+    </main>
+    <main class="wrap" id="operator">
       <div class="row between title">
         <div class="row">
           <h1>Coordination overview</h1>
@@ -424,6 +436,176 @@
         "Successful issuance",
         "Standby expires",
       ];
+      // The guided view uses the same isolated simulation as the operator view.
+      function guided(on) {
+        document.body.classList.toggle("guided", on);
+        $("guided").hidden = !on;
+        $("switchView").textContent = on ? "Operator view" : "Guided demo";
+        if (on) {
+          $("playback").append($("controls"));
+          $("controls").classList.remove("compact");
+        } else {
+          $("demo").after($("controls"));
+          $("demo").setAttribute("aria-expanded", "true");
+        }
+        menu(false);
+        window.scrollTo(0, 0);
+      }
+      function story(d) {
+        const p = phase,
+          stock = scenario === 1 && p >= 2,
+          replaced = lostAt && p >= 7;
+        const expired = base + 2700 <= time() || scenario === 7;
+        const name = replaced ? (scenario === 3 ? "Sana" : "Kabir") : "Meera";
+        const step = stock ? 5 : [0, 1, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5][p];
+        const done = p === 12;
+        const labels = [
+          "Patient intake",
+          "Blood centre search",
+          "Donor matching",
+          p === 5 || p === 6 ? "Backup activation" : "Donor follow-up",
+          "Arrival & testing",
+          "Unit issuance",
+        ];
+        const notes = [
+          "Intake agent",
+          "Blood centre agent",
+          "Donor agent",
+          p === 6 ? "Donor agent" : "Follow-up agent",
+          "Centre staff",
+          "Centre staff",
+        ];
+        const seconds = Math.max(0, Math.round(marks[7] - lostAt));
+        const active = d.calls.find(live);
+        const rows = [
+          [
+            "Checking the family’s request",
+            "The intake agent checks the blood group, hospital and deadline with the family.",
+          ],
+          [
+            "Searching for O+ platelets",
+            "The stock list has no matching units. The blood centre agent will call nearby centres.",
+          ],
+          [
+            "A donation slot is open",
+            "Indiranagar Centre has no O+ platelets in stock. The donor agent can now book an appointment.",
+          ],
+          [
+            "Meera accepted the slot",
+            "The donor agent is looking for a second donor who can step in if Meera cancels.",
+          ],
+          [
+            "Checking in with Meera",
+            expired
+              ? "Kabir’s standby window has expired. The follow-up agent is checking whether Meera can arrive on time."
+              : "Meera booked the donation slot. The follow-up agent is checking her travel plans. Kabir is ready as backup.",
+          ],
+          [
+            scenario === 4 ? "A new donor is needed" : "Meera cancelled",
+            scenario === 4
+              ? "The centre requested a replacement. The follow-up agent is calling Kabir to offer him the slot."
+              : "Meera’s code is now inactive. The follow-up agent is calling Kabir to take her place.",
+          ],
+          [
+            "Kabir can’t take the slot",
+            "The donor agent is calling Sana, the next available donor. The appointment is still open.",
+          ],
+          [
+            replaced ? name + " took the slot" : "Meera is on the way",
+            replaced
+              ? "Replacement confirmed in " +
+                seconds +
+                (seconds === 1 ? " second" : " seconds") +
+                ". Centre staff will verify " +
+                name +
+                "’s arrival with a new code."
+              : "Centre staff will check the four-digit code when Meera arrives.",
+          ],
+          [
+            "Arrival verified",
+            "The centre checked " + name + "’s code. Staff must now decide whether the donation can proceed.",
+          ],
+          ["Screening complete", name + " can donate. Staff will record the donation when it is complete."],
+          [
+            "Donation complete",
+            "Centre staff will test the donated platelets before the unit can be issued.",
+          ],
+          ["The unit is ready", "Testing passed. The request stays open until the centre confirms issuance."],
+          [
+            "Request fulfilled",
+            "Indiranagar Centre confirmed that it issued the requested unit of O+ platelets.",
+          ],
+        ];
+        if (stock && !done)
+          rows[p] = [
+            "A unit is reserved",
+            "Indiranagar Centre has O+ platelets available. The centre can issue the unit directly without calling donors.",
+          ];
+        const [headline, description] = rows[p];
+        put(
+          "caseBrief",
+          `<div class="blood">O+</div><div><h1>1 unit of platelets</h1><span>City Hospital, Bengaluru · SDP · ${esc(d.case.code)}</span></div><div class="until"><span>${done ? "Issued" : "Time remaining"}</span>${done ? "<b>1 of 1</b>" : clock(d.case.needed_by)}</div>`,
+        );
+        put(
+          "route",
+          labels
+            .map((label, i) => {
+              const skip = stock && i > 1 && i < 5,
+                complete = i < step || done,
+                here = i === step && !done;
+              return `<li class="${skip ? "bypass" : complete ? "past" : here ? "here" : ""}" ${here ? 'aria-current="step"' : ""}><i>${skip ? "–" : complete ? icon(6) : i + 1}</i><div>${label}<small>${skip ? "Not needed" : notes[i]}</small></div></li>`;
+            })
+            .join(""),
+        );
+        const bars = Array.from({ length: 112 }, (_, i) => {
+          const a = Math.abs(Math.sin(i * 0.47) * Math.cos(i * 0.151)) * Math.sin((i * Math.PI) / 112);
+          return `<i style="height:${6 + a * 92}%;animation-delay:-${i * 0.071}s"></i>`;
+        }).join("");
+        const identity = active
+          ? names[role(active)] + " agent"
+          : stock || step > 3
+            ? "Centre staff"
+            : notes[step];
+        const sound = active
+          ? `<div class="audio"><div class="row between"><span>${icon(4)} Simulated call · ${esc(active.person_name)}</span>${clock(active.created, "elapsed")}</div><div class="wave" aria-hidden="true">${bars}</div></div>`
+          : "";
+        function donor(n, title, info, tone) {
+          return `<div class="donorLine ${tone}"><i>${n[0]}</i><div><small>${title}</small><strong>${n}</strong><span>${info}</span></div></div>`;
+        }
+        const lost = lostAt && !replaced;
+        const pair =
+          donor(
+            name,
+            lost ? "Previous donor" : "Primary donor",
+            lost
+              ? scenario === 4
+                ? "Released"
+                : "Cancelled"
+              : p >= 8
+                ? "Arrival verified"
+                : "ETA " + (replaced ? 25 : 20) + " min",
+            lost ? "out" : "primary",
+          ) +
+          (replaced
+            ? donor("Meera", "Previous donor", scenario === 4 ? "Released" : "Cancelled", "out")
+            : p === 6
+              ? donor("Sana", "Next candidate", "Calling now", "backup")
+              : donor(
+                  "Kabir",
+                  "Standby donor",
+                  expired ? "Expired" : p === 5 ? "Calling now" : "Available for " + clock(base + 2700),
+                  expired ? "out" : "backup",
+                ));
+        const extra =
+          !stock && p >= 4 && p <= 8
+            ? `<div class="pair">${pair}</div>`
+            : `<div class="fact">${icon(done ? 6 : p === 0 ? 0 : 1)} <div><small>${done ? "Issued by" : p === 0 ? "Request" : p === 1 ? "Stock search" : "Blood centre"}</small><strong>${p === 0 ? "O+ · Single donor platelets" : p === 1 ? "No matching units listed" : "Indiranagar Centre"}</strong></div></div>`;
+        put(
+          "narrative",
+          `<div class="eyebrow">${icon(active ? 4 : done ? 6 : step > 3 ? 1 : step)} ${identity} <span>·</span> ${done ? "Complete" : "Step " + (step + 1) + " of 6"}</div><div role="status"><h2>${headline}</h2><p>${description}</p></div>${sound}${extra}`,
+        );
+      }
+
       function simulation() {
         const now = Date.now() / 1000,
           p = phase,
@@ -712,10 +894,11 @@
         ][phase];
         if (scenario === 1 && phase === 2) action = "Issue unit";
         if (scenario === 3 && phase === 5) action = "Standby declines";
-        if (scenario === 7 && phase === 4) action = "Confirm travel";
+        if (![2, 3].includes(scenario) && phase === 4) action = "Confirm travel";
+        if (scenario === 4 && phase === 8 && !lostAt) action = "Reject donor";
         put(
           "controls",
-          `<div class="row"><select aria-label="Scenario" onchange="scenario=+this.value;reset()">${scenarios.map((n, i) => `<option value="${i}" ${scenario === i ? "selected" : ""}>${n}</option>`).join("")}</select><button onclick="if(phase===12)reset(); if(timer)pause();else timer=setInterval(next,4000);controls()">${timer ? "Pause" : phase ? "Resume" : "Start demo"}</button><button onclick="pause();next()">Next event</button><button onclick="reset()">Reset</button><button class="${phase === 4 && scenario !== 7 ? "warn" : "main"}" ${phase === 12 ? "disabled" : ""} onclick="pause();if(phase===4&&scenario!==7){if(![2,3].includes(scenario))scenario=2;move(5)}else if(phase===7)verify();else next()">${action}</button>${phase === 8 && !lostAt ? '<button onclick="pause();scenario=4;move(5)">Reject donor</button>' : ""}</div>`,
+          `<div class="row"><select aria-label="Scenario" onchange="scenario=+this.value;reset()">${scenarios.map((n, i) => `<option value="${i}" ${scenario === i ? "selected" : ""}>${n}</option>`).join("")}</select><button onclick="if(phase===12)reset(); if(timer)pause();else timer=setInterval(next,4000);controls()">${timer ? "Pause" : phase === 12 ? "Replay" : phase ? "Play" : "Start demo"}</button><button onclick="pause();next()">Next event</button><button onclick="reset()">Reset</button><button class="${phase === 4 && [2, 3].includes(scenario) ? "warn" : "main"}" ${phase === 12 ? "disabled" : ""} onclick="pause();if(phase===7)verify(scenario===5?'0000':'');else next()">${action}</button>${phase === 8 && scenario !== 4 && !lostAt ? '<button onclick="pause();scenario=4;move(5)">Reject donor</button>' : ""}</div>`,
         );
       }
 
@@ -883,8 +1066,10 @@
         $("net").className = "online";
         $("empty").hidden = !!c;
         $("board").hidden = !c;
-        if (local) controls();
-        else
+        if (local) {
+          controls();
+          story(d);
+        } else
           $("staff").onclick = () =>
             window.open(
               "/centre/" + S.centre_key + (S.case?.mode === "sim" ? "#sim" : ""),
@@ -1189,6 +1374,14 @@
           if (phase === 7 || phase === 4) verify();
           else demoDesk();
         };
+      }
+      if (local) {
+        $("switchView").hidden = false;
+        $("switchView").onclick = () => guided($("guided").hidden);
+        document
+          .querySelector(".logo")
+          .insertAdjacentHTML("afterend", '<span class="simLabel">Simulation</span>');
+        guided(true);
       }
       present(false);
       setInterval(tick, 1000);
