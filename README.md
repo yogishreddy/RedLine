@@ -1,5 +1,7 @@
 # RedLine | Blood and platelet coordination
 
+**[Live Demo](https://redline-ai.onrender.com/)** · Explore a simulated donor cancellation and backup booking with fictional data.
+
 When a donor cancels, who calls the backup? RedLine connects families, blood centres and donors by phone and tracks a request until the centre confirms issuance.
 
 **Prototype scope** — The Bengaluru workflow currently supports single-donor and random-donor platelets (SDP and RDP). Broader blood-component coordination is the project goal. The browser demo uses fictional cases.
