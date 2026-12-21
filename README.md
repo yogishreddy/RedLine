@@ -1,6 +1,31 @@
-# RedLine
+# RedLine | Blood and platelet coordination
 
-RedLine takes one platelet request by phone and keeps working on it until the blood centre confirms the unit was issued. Voice agents on [Bolna](https://www.bolna.ai) do the talking; our own code decides every next step.
+When a donor cancels, who calls the backup? RedLine connects families, blood centres and donors by phone and tracks a request until the centre confirms issuance.
+
+**Prototype scope** — The Bengaluru workflow currently supports single-donor and random-donor platelets (SDP and RDP). Broader blood-component coordination is the project goal. The browser demo uses fictional cases.
+
+## Follow a cancellation
+
+Select **Start demo** and watch the primary donor withdraw. In **Operator view**, follow the booking change and the call to the standby donor. A verbal commitment alone does not close the case.
+
+```mermaid
+flowchart TD
+  A[Family request] --> B[Bolna voice agents]
+  B --> C[FastAPI tools]
+  C --> D[Python workflow engine]
+  D <--> E[(SQLite case history)]
+  D --> F{Donor booking}
+  F -->|Cancelled| G[Release slot and contact backup]
+  G --> F
+  F -->|Confirmed| H[Track donation and centre updates]
+  H --> I[Centre confirms all requested units issued]
+```
+
+## What the team tested
+
+During a test call, an agent inferred missing screening answers. The workflow now enforces three ordered steps. The [engineering notes](ek_unit/docs/DESIGN.md) document 141 automated tests and 14 phone tests with a team member playing each role. These were simulations and controlled calls. Clinical deployment still requires centre validation, privacy review and access controls.
+
+## Run locally
 
 The code is in `ek_unit`, named after the first working title.
 
