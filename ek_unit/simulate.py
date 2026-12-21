@@ -1,6 +1,6 @@
 """Scripted people for free testing. They use the same tools, through the same checks, as the real voice agents."""
 import threading, time
-from engine import ACTIVE, IST, NAMES, spoken
+from engine import HOUR_12, ACTIVE, IST, NAMES, spoken
 from datetime import datetime, timedelta
 
 iso = lambda t: datetime.fromtimestamp(t, IST).strftime("%Y-%m-%d %H:%M")
@@ -72,7 +72,7 @@ def play(e, k, pause):
                 while len(times) < 3 and first.timestamp() < c["needed_by"]:
                     first = first.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
                     if 10 <= first.hour < 17 and first.timestamp() < c["needed_by"]: times.append(first.timestamp())
-                say("user", "A donor can come at " + ", ".join(datetime.fromtimestamp(t, IST).strftime("%A %-I %p") for t in times) + "."); use("offer_slots", they_said=lines[-1][6:], times=", ".join(map(iso, times)))
+                say("user", "A donor can come at " + ", ".join(datetime.fromtimestamp(t, IST).strftime(f"%A {HOUR_12} %p") for t in times) + "."); use("offer_slots", they_said=lines[-1][6:], times=", ".join(map(iso, times)))
     elif role == "centre":
         b = e.one("SELECT * FROM bookings WHERE id=?", k["booking_id"]); s = "unit_ready" if b["state"] == "donated" else "donated"
         say("user", f"That donor's status is: {s.replace('_', ' ')}."); use("update_donor_status", pin=b["code"], status=s, they_said=lines[-1][6:])

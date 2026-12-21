@@ -12,3 +12,4 @@ ek_unit/pitch_deck.html
 .DS_Store
 # private: names of testers
 TEST_PLAN.md
+/dist/

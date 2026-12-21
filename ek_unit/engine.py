@@ -38,7 +38,8 @@ CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, case_id INTEGER, person
 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, case_id INTEGER, ts REAL, actor TEXT, text TEXT, data TEXT, call_id INTEGER);
 """
 
-def when(ts): return datetime.fromtimestamp(ts, IST).strftime("%a %d %b, %-I:%M %p") if ts else "unknown"
+HOUR_12 = "%#I" if os.name == "nt" else "%-I"
+def when(ts): return datetime.fromtimestamp(ts, IST).strftime(f"%a %d %b, {HOUR_12}:%M %p") if ts else "unknown"
 def parse_time(s):
     for f in ("%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %I:%M %p"):
         try: return datetime.strptime(s.strip(), f).replace(tzinfo=IST).timestamp()

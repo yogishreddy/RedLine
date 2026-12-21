@@ -338,7 +338,8 @@ $("plist").onclick = async (e) => {
     busy = false;
   }
 };
-const local = location.protocol === "file:" || location.search === "?demo";
+const publicDemo = document.body.hasAttribute('data-public-demo');
+const local = publicDemo || location.protocol === "file:" || location.search === "?demo";
 let phase = 4,
   scenario = 2,
   timer,
@@ -1704,7 +1705,13 @@ if (local) {
   guided(false);
 }
 $("present").innerHTML = icon(7);
+const intro = publicDemo && (!location.hash || location.hash === "#request/1");
+if (intro) history.replaceState(null, '', '#request/1');
 route();
+if (intro) {
+  guided(true);
+  reset();
+}
 setInterval(tick, 1000);
 (async function poll() {
   await draw();

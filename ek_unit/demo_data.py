@@ -6,7 +6,7 @@ None of them uses O positive donors, so a live O positive request still finds al
 import sys, time
 from datetime import datetime, timedelta
 import hospitals, simulate, stock
-from engine import Engine, IST, spoken, NAMES
+from engine import HOUR_12, Engine, IST, spoken, NAMES
 from simulate import iso, play
 
 DONORS = [  # name, area, group, sex, age, weight, times asked, times came
@@ -43,7 +43,7 @@ def build(path):
     def intake(e, k, p, wait):
         lines, user, use = talk(e, k, wait); g = spoken(p["group"])
         base = dict(blood_group=g, component=p["component"], units=1, needed_by=iso(p["by"]), contact_name=k["person_name"], has_doctor_request="yes")
-        user(f"We need one unit of {g} {NAMES[p['component']]}, by {datetime.fromtimestamp(p['by'], IST).strftime('%A %-I %p')}. The patient is at {p['hospital']}, {p['area']}."); use("save_request", **base)
+        user(f"We need one unit of {g} {NAMES[p['component']]}, by {datetime.fromtimestamp(p['by'], IST).strftime(f'%A {HOUR_12} %p')}. The patient is at {p['hospital']}, {p['area']}."); use("save_request", **base)
         r = use("find_hospital", name=p["hospital"], area=p["area"])
         if not r["ok"]: raise SystemExit(f"{p['hospital']} is not in the directory")
         user("Yes, that one."); use("choose_hospital", hospital_id=r["hospitals"][0]["hospital_id"])
@@ -53,7 +53,7 @@ def build(path):
     def times(e, k, p, wait):
         lines, user, use = talk(e, k, wait)
         user("Sorry, nothing in that group right now."); use("record_stock", units_available=0, they_said=lines[-1][6:])
-        user("A donor can come " + " or ".join(datetime.fromtimestamp(t, IST).strftime("%A at %-I:%M %p") for t in p["slots"]) + "."); use("offer_slots", they_said=lines[-1][6:], times=", ".join(map(iso, p["slots"])))
+        user("A donor can come " + " or ".join(datetime.fromtimestamp(t, IST).strftime(f"%A at {HOUR_12}:%M %p") for t in p["slots"]) + "."); use("offer_slots", they_said=lines[-1][6:], times=", ".join(map(iso, p["slots"])))
         e.end_call(k["id"], "completed", "\n".join(lines))
 
     e = Engine(path, "demo", clock=clock, dialer=dial, stock_search=lambda c, n: found[c], directory=hospitals.Directory())
