@@ -238,10 +238,18 @@ function panels(d) {
 }
 $("new").onclick = () => {
   $("nerr").textContent = "";
+  if (S?.hosted) {
+    $("consent").checked = $("fullTest").checked = false;
+    $("nmode").options[1].textContent = "Live test on my phone";
+    $("nmode").options[1].disabled = !S.calls_on || !S.remaining;
+    $("nmode").value = "sim";
+    $("nmode").onchange();
+  }
   $("dnew").showModal();
 };
 $("nmode").onchange = () => {
   const p = $("nmode").value === "phone";
+  $("testOptions").hidden = !(p && S?.hosted);
   $("lphone").hidden = !p;
   $("lauto").hidden = p;
 };
@@ -258,6 +266,8 @@ $("ngo").onclick = async () => {
       phone: $("nphone").value.replace(/\s/g, ""),
       mode: $("nmode").value,
       auto_centre: $("nauto").checked,
+      consent: $("consent").checked,
+      full_test: $("fullTest").checked,
     });
     $("dnew").close();
     navigate(r.id);
@@ -1048,6 +1058,7 @@ function refresh() {
       }[view] || "";
   }
   put("body", h);
+  if ($("configure") && S?.hosted) $("configure").remove();
   if ($("configure")) $("configure").onclick = $("people").onclick;
 }
 function demoDesk() {
@@ -1592,6 +1603,12 @@ async function draw() {
     }
     if (S?.case?.id !== data.case?.id) $("log").replaceChildren();
     S = data;
+    if (data.hosted) {
+      $("testStatus").hidden = false;
+      $("testStatus").textContent = data.calls_on
+        ? "Private test · " + data.remaining + " paid call attempts left this server run · Use fictional data only. Cases reset on restart."
+        : "Live calls locked · Set BOLNA_API_KEY and TEST_PHONE in Render. Simulation is available.";
+    }
     offset = data.now - Date.now() / 1000;
     offline = false;
     $("staff").disabled = false;

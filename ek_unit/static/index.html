@@ -79,6 +79,7 @@
         </div>
       </div>
       <div id="controls" hidden class="card"></div>
+      <p id="testStatus" hidden></p>
       <section id="queue">
         <div id="totals"></div>
         <section class="card queueCard">
@@ -177,6 +178,11 @@
           </select></label
         ><label id="lphone" hidden>Family phone<input id="nphone" placeholder="+91XXXXXXXXXX" /></label
         ><label id="lauto"><input type="checkbox" id="nauto" />Also simulate the centre staff</label>
+        <div hidden id="testOptions">
+          <p>Use fictional details. One paid intake call to your configured number. Centre, donor and follow-up calls are simulated.</p>
+          <label><input type="checkbox" id="fullTest" />Multi-call test instead (up to 5 paid calls). Play the family, Demo Centre A and Meera on the same phone.</label>
+          <label><input type="checkbox" id="consent" />This is my verified number and I agree to receive the selected test calls.</label>
+        </div>
         <p class="error" id="nerr" role="alert"></p>
         <div class="row">
           <button class="main" id="ngo" type="button">Start</button><button>Close</button>

@@ -411,6 +411,10 @@ class Engine:
     def queue_call(self, c, role, purpose, attempt, person=None, booking=None, inbound=False):
         line = "sim" if c["mode"] == "sim" else (person["line"] if person else "phone")
         name, phone = (person["name"], person["phone"]) if person else (c["contact_name"] or "Family", c["contact_phone"])
+        if c["contact_script"] == "test_once" and role != "intake":
+            line = "sim"
+        if c["contact_script"] == "test_full" and person and person["script"] in ("none", "dropout"):
+            line, phone = "phone", c["contact_phone"]
         wait = self.pace["retry"] if attempt > 1 else 0
         script = person["script"] if person else c["contact_script"]
         kid = self.x("""INSERT INTO calls(ref,case_id,role,purpose,person_id,person_name,phone,line,script,booking_id,attempt,status,created,not_before)
@@ -499,6 +503,9 @@ class Engine:
             self.set("calls", call_id, status=status, transcript=transcript, summary=summary, cost=cost, ended=self.now())
             c = self.one("SELECT * FROM cases WHERE id=?", k["case_id"])
             self.log(c["id"], "call", f"Call with {k['person_name']} ended: {k['outcome'] or status.replace('-', ' ')}", None, call_id)
+            if c["contact_script"] == "test_once" and k["role"] == "intake" and not c["confirmed"] and c["state"] != "closed":
+                self.close(c, "cancelled", "Single-call test ended without confirmation", tell_family=False)
+                return
             said = " ".join(l[5:] for l in (transcript or "").splitlines() if l.startswith("user:")); letters = re.findall(r"[^\W\d_]", said)
             if k["line"] == "phone" and len(letters) > 30 and c["state"] != "closed":
                 lang, share = language(said); self.note(k, "language", f"speaks mostly {lang}" if share > 0.5 else "speaks English" if share < 0.1 else f"mixes {lang} and English")

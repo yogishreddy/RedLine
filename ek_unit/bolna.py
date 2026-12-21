@@ -8,6 +8,7 @@ DONE = {"completed", "no-answer", "busy", "failed", "canceled", "stopped", "erro
 IDS = os.path.join(HERE, "data", "agents.json")
 
 def key():
+    if os.getenv("BOLNA_API_KEY"): return os.environ["BOLNA_API_KEY"].strip()
     path = os.path.join(HERE, "../.env")
     for l in open(path) if os.path.exists(path) else []:
         if l.startswith("BOLNA_API_KEY="): return l.split("=", 1)[1].strip().strip("\"'")
@@ -176,7 +177,7 @@ def link_number():
 
 def dial(e, k, brief):
     s, r = api("POST", "/call", {"agent_id": ids()[AGENT_FOR[k["role"]]], "recipient_phone_number": k["phone"], "user_data": brief})
-    if s not in (200, 201) or not isinstance(r, dict) or not r.get("execution_id"): raise RuntimeError(f"Bolna answered {s}: {r}")
+    if s not in (200, 201) or not isinstance(r, dict) or not r.get("execution_id"): raise RuntimeError(f"Bolna did not accept the call (HTTP {s}). Check credits and number verification.")
     e.set("calls", k["id"], execution_id=r["execution_id"])
 
 def poll(e):

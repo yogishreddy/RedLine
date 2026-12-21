@@ -21,12 +21,23 @@ ap.add_argument("--call-limit", type=int, default=20, help="most real calls this
 ap.add_argument("--pace", default="demo", choices=["demo", "real"]); ap.add_argument("--port", type=int, default=8787); ap.add_argument("--db", default=os.path.join(DATA, "ek.db"))
 ARGS = ap.parse_args() if __name__ == "__main__" else ap.parse_args([])
 
+HOSTED = os.getenv("REDLINE_HOSTED") == "1"
+if HOSTED:
+    import hosted
+    ARGS.allow_calls = hosted.READY
+    ARGS.call_limit = hosted.LIMIT
+    ARGS.max_calls = 1
+
 PLACED, NUMBER = 0, None
 def dial(e, k, brief):
     if k["line"] == "sim": return simulate.dial(e, k, brief)
     if not ARGS.allow_calls: raise RuntimeError("real calls are switched off")
     global PLACED
     if PLACED >= ARGS.call_limit: raise RuntimeError(f"this run's limit of {ARGS.call_limit} real call(s) is used up")
+    if HOSTED:
+        if k["phone"] != hosted.PHONE: raise RuntimeError("Only TEST_PHONE is permitted")
+        with hosted.LOCK:
+            hosted.prepare(bolna.AGENT_FOR[k["role"]], SEC["tools"])
     PLACED += 1  # counted before dialling, so an unclear failure can never lead to an extra call
     bolna.dial(e, k, brief)
 
@@ -69,11 +80,18 @@ async def gate(req: Request, nxt):
     """Through the public tunnel only the tool hooks and the keyed centre page are reachable. The dashboard is local only."""
     path, host = req.url.path, (req.headers.get("host") or "").rsplit(":", 1)[0]
     tunnel = host not in LOCAL or "x-forwarded-for" in req.headers
-    if tunnel and not re.match(r"^/(hook|centre|api/centre|inbound)/", path): return JSONResponse({"detail": "Not found"}, 404)
+    if HOSTED:
+        denied = hosted.gate(req)
+        if denied is not None: return denied
+    elif tunnel and not re.match(r"^/(hook|centre|api/centre|inbound)/", path): return JSONResponse({"detail": "Not found"}, 404)
     origin = req.headers.get("origin")
     if req.method == "POST" and origin and urlparse(origin).netloc != req.headers.get("host"): return JSONResponse({"detail": "Wrong origin"}, 403)
     r = await nxt(req)
-    if path.startswith("/ui/"): r.headers["cache-control"] = "no-cache"  # a changed module must load at once
+    if HOSTED:
+        r.headers["cache-control"] = "no-store"
+        r.headers["x-frame-options"] = "DENY"
+        r.headers["referrer-policy"] = "no-referrer"
+    elif path.startswith("/ui/"): r.headers["cache-control"] = "no-cache"  # a changed module must load at once
     return r
 
 @app.post("/hook/{name}")
@@ -104,6 +122,8 @@ def state(case: int | None = None):
     cases = E.q("SELECT * FROM cases ORDER BY id DESC")
     cid = case or (cases[0]["id"] if cases else None)
     out = {"now": time.time(), "pace": ARGS.pace, "calls_on": ARGS.allow_calls, "connected": bool(ARGS.public_url), "centre_key": SEC["centre"], "number": NUMBER, "public_url": ARGS.public_url, "cases": cases, "people": E.q("SELECT * FROM people ORDER BY kind,rank,id"), "case": None}
+    if HOSTED:
+        out.update(hosted=True, connected=hosted.READY, remaining=hosted.LIMIT - PLACED)
     c = next((c for c in cases if c["id"] == cid), None)
     if c:
         out.update(case=c, stock=E.q("SELECT * FROM stock WHERE case_id=? ORDER BY rank", cid),
@@ -118,9 +138,11 @@ def state(case: int | None = None):
     return out
 
 PHONE = re.compile(r"^\+91[6-9]\d{9}$")
-class NewCase(BaseModel): name: str; phone: str = ""; mode: str = "sim"; auto_centre: bool = False
+class NewCase(BaseModel): name: str; phone: str = ""; mode: str = "sim"; auto_centre: bool = False; consent: bool = False; full_test: bool = False
 @app.post("/api/cases")
 def new_case(b: NewCase):
+    if HOSTED and b.mode == "phone":
+        return hosted.start(E, b, SEC["tools"], PLACED)
     if b.mode == "phone":
         if not ARGS.allow_calls: raise HTTPException(400, "Real calls are switched off. Restart with --allow-calls.")
         if not PHONE.match(b.phone): raise HTTPException(400, "Enter the phone as +91 and ten digits.")
@@ -202,6 +224,10 @@ def hold(key: str, b: Hold):
     return r
 
 if __name__ == "__main__":
+    if HOSTED:
+        threading.Thread(target=loop, daemon=True).start()
+        uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", "8787")), access_log=False)
+        raise SystemExit
     if ARGS.allow_calls and not ARGS.public_url: ap.error("--allow-calls needs --public-url so Bolna can reach the tools")
     if ARGS.public_url:
         print("Updating the five Bolna agents..."); 
