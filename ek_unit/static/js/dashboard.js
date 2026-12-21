@@ -368,6 +368,7 @@ const scenarios = [
 ];
 // The guided view uses the same isolated simulation as the operator view.
 function guided(on) {
+  if (!on && (timer || !recording.paused)) pause();
   document.body.classList.toggle("guided", on);
   $("guided").hidden = !on;
   $("switchView").textContent = on ? "Operator view" : "Guided demo";
@@ -381,6 +382,129 @@ function guided(on) {
   menu(false);
   window.scrollTo(0, 0);
 }
+// Each participant answers from the current scenario. No phone or API access.
+function exchange(p, contact) {
+  const {primary, backup, reserve, group, hospital} = example;
+  const centre = "Indiranagar Blood Centre";
+  const donor = contact || (lostAt ? (scenario === 3 ? reserve : backup) : primary);
+  const stock = scenario === 1;
+  const cancelled = [2, 3].includes(scenario);
+  return [
+    ["Family", `One unit of ${group} platelets for ${hospital}.`, "What does the doctor’s request say?"],
+    [centre, stock ? "We have one unit. Let me check the reservation." : "We’re out. Let me check donor slots.", `Do you have one unit of ${group} platelets?`],
+    stock ? [centre, "Reserved for collection. We’ll confirm when issued.", "Can you hold that unit?"] :
+      [centre, "Yes. We can take a donor in 30 minutes.", "Can you offer a donation appointment?"],
+    [primary, "Yes, I can be there in half an hour.", `${primary}, can you come to Indiranagar?`],
+    [backup, "Yes. Call me if the slot opens up.", `${backup}, can you be our standby donor?`],
+    cancelled ? [primary, "My bike broke down. I can’t make it.", "Can you still get to the centre?"] :
+      [centre, scenario === 7 ? "The donor hasn’t arrived." : "We need a different donor.", "Can you confirm the appointment status?"],
+    [backup, "I’m stuck at work. Please try someone else.", `${backup}, can you take the open slot?`],
+    [donor, "Yes, I’m on my way.", `${donor}, can you confirm your appointment?`],
+    [centre, `Yes, ${donor} just checked in.`, "Has the donor arrived?"],
+    [centre, "Yes. We’ll verify the PIN after donation.", "Has the donor passed screening?"],
+    [centre, "Yes, the PIN matched. Testing is next.", "Is the donation complete?"],
+    [centre, "Testing passed. We haven’t issued it yet.", "Is the unit ready?"],
+    [centre, `Yes, one unit of ${group} platelets has been issued.`, "Can you confirm the unit was issued?"],
+  ][p];
+}
+
+function dialogueText(p, contact) {
+  const [, reply, question] = exchange(p, contact);
+  return `assistant: ${question}\nuser: ${reply}`;
+}
+
+let voiced = false, generation = 0;
+const recording = new Audio();
+const hasClip = () => example.id === 1 && scenario === 3;
+function playClip(onDone, onFailure) {
+  recording.onended = onDone;
+  recording.onerror = onFailure;
+  recording.src = "/ui/voices/" + phase + ".mp3";
+  recording.play().catch(onFailure);
+}
+const canSpeak = "speechSynthesis" in window && "SpeechSynthesisUtterance" in window;
+function playback() {
+  if (timer) { pause(); controls(); return; }
+  if (phase === 12) reset();
+  const run = ++generation;
+  function advance() {
+    if (generation !== run) return;
+    recording.pause();
+    next();
+    if (generation === run) playStep();
+    else if (phase === 12 && voiced && hasClip()) {
+      playClip(null, () => {});
+    } else if (phase === 12 && voiced && canSpeak) {
+      const [, answer, question] = exchange(12);
+      const summary = new SpeechSynthesisUtterance(question + " " + answer.replace("+", " positive").replace("−", " negative"));
+      summary.lang = "en-IN";
+      speechSynthesis.speak(summary);
+    }
+  }
+  function playStep() {
+    timer = setTimeout(advance, 4000);
+    if (!voiced) return;
+    if (hasClip()) {
+      clearTimeout(timer);
+      const current = phase;
+      const resume = delay => {
+        if (run !== generation || current !== phase) return;
+        clearTimeout(timer);
+        timer = setTimeout(advance, delay);
+      };
+      timer = setTimeout(advance, 16000);
+      playClip(() => resume(350), () => resume(4000));
+      return;
+    }
+    if (!canSpeak) return;
+    const [speaker, reply, question] = exchange(phase);
+    const voices = speechSynthesis.getVoices().filter(v => /^en/i.test(v.lang));
+    const people = ["Asha", "Family", "Indiranagar Blood Centre", example.primary, example.backup, example.reserve];
+    const lines = [["Asha", question], [speaker, reply]];
+    clearTimeout(timer);
+    const fallback = () => {
+      if (generation !== run) return;
+      voiced = false;
+      clearTimeout(timer);
+      speechSynthesis.cancel();
+      $("voiceToggle").checked = false;
+      $("voiceStatus").textContent = "Voice unavailable · Reading mode";
+      timer = setTimeout(advance, 4000);
+    };
+    timer = setTimeout(fallback, 20000);
+    function speak() {
+      if (generation !== run || !voiced) return;
+      if (!lines.length) {
+        clearTimeout(timer);
+        timer = setTimeout(advance, 550);
+        return;
+      }
+      const [who, text] = lines.shift();
+      const index = people.indexOf(who);
+      const u = new SpeechSynthesisUtterance(text.replace(/(AB|A|B|O)([+−-])/g, (_, g, sign) => g + (sign === "+" ? " positive" : " negative")));
+      u.lang = "en-IN";
+      if (voices.length) u.voice = voices[index % voices.length];
+      u.pitch = [1, 1.12, 0.88, 1.18, 0.8, 1.05][index];
+      u.rate = 1.04;
+      u.onend = speak;
+      u.onerror = () => { if (voiced) fallback(); };
+      speechSynthesis.speak(u);
+    }
+    speak();
+  }
+  playStep();
+  controls();
+}
+
+$("voiceToggle").onchange = e => {
+  const playing = !!timer;
+  pause();
+  voiced = e.target.checked;
+  $("voiceStatus").textContent = "Read aloud";
+  if (playing) playback();
+};
+window.addEventListener("pagehide", pause);
+
 function story(d) {
   const p = phase,
     stock = scenario === 1 && p >= 2,
@@ -406,15 +530,14 @@ function story(d) {
     "Centre staff",
   ];
   const seconds = replaced ? Math.round(d.bookings.at(-1).created - d.bookings[0].updated) : null;
-  const active = d.calls.find(live);
   const rows = [
     [
-      "Checking the family’s request",
-      "The intake agent checks the blood group, hospital and deadline with the family.",
+      "One request for platelets",
+      "Follow a simulated call from family intake to unit issuance. No phone number needed.",
     ],
     [
       `Searching for ${example.group} platelets`,
-      "The stock list has no matching units. The blood centre agent will call nearby centres.",
+      scenario === 1 ? "A listing looks promising. Asha calls to confirm availability." : "No match in the stock list. Asha checks directly with the blood centre.",
     ],
     [
       "A donation slot is open",
@@ -425,8 +548,8 @@ function story(d) {
       `The donor agent is asking ${example.primary} to take the available appointment.`,
     ],
     [
-      `Checking in with ${example.primary}`,
-      `The follow-up agent is asking ${example.primary} to confirm the appointment. ${example.backup} is on standby.`,
+      `Securing a backup donor`,
+      `${example.primary} has the appointment. Asha asks ${example.backup} to stand by in case plans change.`,
     ],
     [
       scenario === 7
@@ -487,59 +610,26 @@ function story(d) {
       })
       .join(""),
   );
-  const bars = Array.from({ length: 112 }, (_, i) => {
-    const a = Math.abs(Math.sin(i * 0.47) * Math.cos(i * 0.151)) * Math.sin((i * Math.PI) / 112);
-    return `<i style="height:${6 + a * 92}%;animation-delay:-${i * 0.071}s"></i>`;
+  const [speaker, reply, question] = exchange(p);
+  const roster = stock ? "" : d.people.slice(0, 3).map((person, i) => {
+    const status = d.donors[i]?.state || ["Primary", "Standby", "Reserve"][i];
+    const label = {dropped: "Cancelled", turned_away: "Released", no_show: "No-show"}[status] || cap(status);
+    return `<div class="candidate" data-stage="${status}"><b>${esc(person.name)}</b>
+      <span>${person.km} km · ${esc(label)}</span></div>`;
   }).join("");
-  const identity = active
-    ? names[role(active)] + " agent"
-    : stock || step > 3
-      ? "Centre staff"
-      : notes[step];
-  const sound = active
-    ? `<div class="audio"><div class="row between"><span>${icon(4)} Simulated call · ${esc(active.person_name)}</span>Created ${H(active.created)}</div><div class="wave" aria-hidden="true">${bars}</div></div>`
-    : "";
-  function donor(n, title, info, tone) {
-    return `<div class="donorLine ${tone}"><i>${n[0]}</i><div><small>${title}</small><strong>${n}</strong><span>${info}</span></div></div>`;
-  }
-  const lost = lostAt && !replaced;
-  const pair =
-    donor(
-      name,
-      lost ? "Previous donor" : "Primary donor",
-      lost
-        ? scenario === 4
-          ? "Released"
-          : scenario === 7
-            ? "No-show"
-            : "Cancelled"
-        : p >= 8
-          ? "Arrived"
-          : "Appointment · " + T(d.bookings.at(-1)?.start),
-      lost ? "out" : "primary",
-    ) +
-    (replaced
-      ? donor(
-          example.primary,
-          "Previous donor",
-          scenario === 7 ? "No-show" : scenario === 4 ? "Released" : "Cancelled",
-          "out",
-        )
-      : p === 6
-        ? donor(example.reserve, "Next candidate", "Calling now", "backup")
-        : donor(
-            example.backup,
-            "Standby donor",
-            p === 5 ? "Calling now" : "Willing to donate",
-            "backup",
-          ));
-  const extra =
-    !stock && p >= 4 && p <= 8
-      ? `<div class="pair">${pair}</div>`
-      : `<div class="fact">${icon(done ? 6 : p === 0 ? 0 : 1)} <div><small>${done ? "Issued by" : p === 0 ? "Request" : p === 1 ? "Stock search" : "Blood centre"}</small><strong>${p === 0 ? `${example.group} · Single donor platelets` : p === 1 ? "No matching units listed" : "Indiranagar Centre"}</strong></div></div>`;
+  const dialogue = `<div class="dialogue" aria-live="polite">
+    <div><b>Asha · RedLine</b>${esc(question)}</div>
+    <div><b>${esc(speaker)}</b>${esc(reply)}</div>
+  </div>`;
+  const choice = p === 1 && scenario !== 1 ? [1, "Centre has stock", 2] :
+    p === 4 && scenario !== 2 && scenario !== 3 ? [2, "Simulate cancellation", 5] :
+    p === 5 && scenario === 2 ? [3, "Make standby decline", 6] : null;
+  const alternative = choice ? `<button class="branch" onclick="pause();scenario=${choice[0]};move(${choice[2]})">Try a different outcome · ${choice[1]} →</button>` : "";
   put(
     "narrative",
-    `<div class="eyebrow">${icon(active ? 4 : done ? 6 : step > 3 ? 1 : step)} ${identity} <span>·</span> ${done ? "Complete" : "Step " + (step + 1) + " of 6"}</div><div role="status"><h2>${headline}</h2><p>${description}</p></div>${sound}${extra}`,
+    `<div class="eyebrow">${icon(done ? 6 : step > 3 ? 1 : step)} ${notes[step]} <span>·</span> ${done ? "Complete" : "Step " + (step + 1) + " of 6"}</div><div role="status"><h2>${headline}</h2><p>${description}</p></div>${dialogue}
+      ${roster ? `<div class="candidates">${roster}</div>` : ""}
+      ${alternative}`,
   );
 }
 
@@ -667,7 +757,12 @@ function simulation(example) {
       created: status === "active" && id > 5 ? ts : ts - 18,
       ended: status === "completed" ? ts : null,
       line: "sim",
-      transcript,
+      transcript: transcript || (status === "active" ? "" : dialogueText({
+        "Confirm platelet request": 0, "Check stock": 2, "Book a donor": 3,
+        "Secure backup": 4, "Confirm the appointment": [2,3].includes(scenario) ? 5 : 7,
+        "Ask standby donor to take the slot": scenario === 3 ? 6 : 7,
+        "Confirm next available donor": 7,
+      }[purpose], person_name)),
     });
     event(outcome || purpose, role, ts, id);
   }
@@ -679,7 +774,7 @@ function simulation(example) {
     base - 225,
   );
   if (p >= 1)
-    event(stock ? "Stock listing found" : "No matching stock listed", "Stock search", base - 183);
+    event(scenario === 1 ? "Stock listing found" : "No matching stock listed", "Stock search", base - 183);
   if (p >= 2)
     call(
       "centre",
@@ -796,7 +891,10 @@ function simulation(example) {
   };
 }
 function pause() {
-  clearInterval(timer);
+  generation++;
+  recording.pause();
+  clearTimeout(timer);
+  if (voiced && canSpeak) speechSynthesis.cancel();
   timer = null;
 }
 function move(p) {
@@ -854,6 +952,8 @@ function verify(value = "") {
   if (value) $("check").requestSubmit();
 }
 function controls() {
+  $("voiceToggle").disabled = !canSpeak && !hasClip();
+  if (hasClip()) $("voiceStatus").textContent = "Read aloud";
   let action = [
     "Confirm intake",
     "Check stock",
@@ -876,7 +976,7 @@ function controls() {
   if (scenario === 4 && phase === 8 && !lostAt) action = "Reject donor";
   put(
     "controls",
-    `<div class="row"><select aria-label="Scenario" onchange="scenario=+this.value;reset()">${scenarios.map((n, i) => `<option value="${i}" ${scenario === i ? "selected" : ""}>${n}</option>`).join("")}</select><button onclick="if(phase===12)reset(); if(timer)pause();else timer=setInterval(next,4000);controls()">${timer ? "Pause" : phase === 12 ? "Replay" : phase ? "Play" : "Start demo"}</button><button onclick="pause();next()">Next event</button><button onclick="reset()">Reset</button><button class="${phase === 4 && [2, 3].includes(scenario) ? "warn" : "main"}" ${phase === 12 ? "disabled" : ""} onclick="pause();if(phase===9)verify(scenario===5?'0000':'');else next()">${action}</button>${phase === 8 && scenario !== 4 && !lostAt ? '<button onclick="pause();scenario=4;move(5)">Reject donor</button>' : ""}</div>`,
+    `<div class="row"><select aria-label="Scenario" onchange="scenario=+this.value;reset()">${scenarios.map((n, i) => `<option value="${i}" ${scenario === i ? "selected" : ""}>${n}</option>`).join("")}</select><button onclick="playback()">${timer ? "Pause" : phase === 12 ? "Replay" : phase ? "Play" : "Start demo"}</button><button onclick="pause();next()">Next event</button><button onclick="reset()">Reset</button><button class="${phase === 4 && [2, 3].includes(scenario) ? "warn" : "main"}" ${phase === 12 ? "disabled" : ""} onclick="pause();if(phase===9)verify(scenario===5?'0000':'');else next()">${action}</button>${phase === 8 && scenario !== 4 && !lostAt ? '<button onclick="pause();scenario=4;move(5)">Reject donor</button>' : ""}</div>`,
   );
 }
 
@@ -1726,6 +1826,7 @@ const intro = publicDemo && (!location.hash || location.hash === "#request/1");
 if (intro) history.replaceState(null, '', '#request/1');
 route();
 if (intro) {
+  scenario = 3;
   guided(true);
   reset();
 }

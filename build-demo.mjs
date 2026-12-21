@@ -1,4 +1,4 @@
-import { readFileSync, mkdirSync, writeFileSync, copyFileSync } from "node:fs";
+import { cpSync, readFileSync, mkdirSync, writeFileSync, copyFileSync } from "node:fs";
 
 // Publish only the isolated browser simulation. Keep the operator API private.
 const read = name => readFileSync("ek_unit/static/" + name, "utf8");
@@ -10,3 +10,4 @@ const html = read("index.html")
 mkdirSync("dist/ui", { recursive: true });
 writeFileSync("dist/index.html", html);
 copyFileSync("ek_unit/static/js/dashboard.js", "dist/ui/dashboard.js");
+cpSync("ek_unit/static/js/voices", "dist/ui/voices", { recursive: true });
