@@ -27,3 +27,11 @@ Other options: `--call-limit N` caps real calls per run (default 20). `--pace re
 - Only tool calls (with a secret) and the centre page (with its key) are reachable through the tunnel. The dashboard is local only.
 
 Voice quality problems and the plan to fix them: see VOICE_NOTES.md.
+
+### Replay a simulated journey
+
+From `ek_unit`, run `python tests/replay.py 12 > trace.json`. Supply any integer seed.
+The simulator uses a fixed clock by default. Pass `--start UNIX_SECONDS` to set a different start.
+Use the same seed, start, Python version and revision to reproduce a run. The original stress runner uses its own clock.
+The JSON records changes sampled after each simulation step, including booking states, issued units and review flags.
+It omits names, PINs, phone numbers and transcripts. A nonzero exit signals a failed check or crash.
