@@ -54,9 +54,23 @@ def check(e, problems):
             ON d.person_id=k.person_id WHERE k.ended>d.t AND k.status!='cancelled'"""): bad("called someone who asked not to be called")
     if e.one("SELECT 1 FROM calls WHERE role!='centre' AND status!='cancelled' AND purpose NOT LIKE '%ready:%' GROUP BY case_id, person_id, role, purpose, booking_id HAVING count(*) > 6"): bad("the same person was called more than 6 times for one thing")
 
-def journey(seed):
+def snapshot(engine):
+    """Allowlist simulation state. Never copy call text, contact details or PINs."""
+    result = []
+    for case in engine.q("SELECT * FROM cases ORDER BY id"):
+        facts = engine.facts(case)
+        result.append(dict(case=case["id"], state=case["state"], outcome=case["outcome"],
+                           needs_review=bool(case["attention"]), units=case["units"],
+                           held=facts["held"], issued=facts["issued"],
+                           bookings=[b["state"] for b in sorted(facts["bookings"], key=lambda b: b["id"])]))
+    return result
+
+
+def journey(seed, *, trace=None, start=None):
     rng = random.Random(seed); random.seed(seed); problems = set()
     e = make(["x"] * rng.randint(0, 8), ["x"] * rng.randint(1, 3)); e.dialer = person(rng)
+    if start is not None:
+        e.now.t = start
     n = rng.choice([1, 1, 2]); [e.new_case("A", f"sim-{i}") for i in range(n)]
     try:
         for step in range(700):
@@ -66,6 +80,10 @@ def journey(seed):
                     if rng.random() < .4: e.centre_update(b["code"], rng.choice(NEXT[b["state"]] if rng.random() < .9 else ["issued", "no_show"]), "staff")
                 for h in e.q("SELECT * FROM centre_replies WHERE hold_state='held'"):
                     if rng.random() < .3: (e.release_hold if rng.random() < .2 else e.issue_hold)(h["case_id"], h["centre_id"], "staff")
+            if trace is not None:
+                cases = snapshot(e)
+                if not trace or cases != trace[-1]["cases"]:
+                    trace.append(dict(step=step, at=e.now(), cases=cases))
             e.now.t += rng.choice([5, 60, 600, 1800])
             if all(c["state"] == "closed" for c in e.q("SELECT state FROM cases")) and not e.live_calls(): break
         check(e, problems); ends = []

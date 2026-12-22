@@ -11,7 +11,10 @@ def test_hold_skips_donors():
     assert get(e)["state"] == "unit_ready" and not donors(e)
     e.issue_hold(1, 1, "t"); run(e, 2); assert get(e)["outcome"] == "fulfilled"
 def test_expired_hold_restarts_search():
-    e = make(centres=["hold", "slots"]); case(e); run(e); e.now.t += 9 * 3600; run(e)
+    e = make(centres=["hold", "slots"])
+    # Start at 17:30 IST so the next morning’s slots outlast the eight-hour hold.
+    e.now.t = 1798804800
+    case(e); run(e); e.now.t += 9 * 3600; run(e)
     assert get(e)["state"] == "booked"
 def test_one_booking_for_one_unit_and_backup():
     e = make(["ok", "ok"]); case(e); run(e, 6)
